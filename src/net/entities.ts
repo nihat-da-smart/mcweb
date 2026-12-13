@@ -35,7 +35,7 @@ interface Body { x: number; y: number; z: number; ox: number; oy: number; oz: nu
  */
 const MOTION: Record<string, { g: number; drag: number; accel?: number; size: number; bounce?: boolean; turn?: boolean; rocket?: boolean }> = {
   arrow: { g: 0.05, drag: 0.99, size: 0.5, turn: true }, spectral_arrow: { g: 0.05, drag: 0.99, size: 0.5, turn: true }, trident: { g: 0.05, drag: 0.99, size: 0.5, turn: true },
-  snowball: { g: 0.03, drag: 0.99, size: 0.25 }, egg: { g: 0.03, drag: 0.99, size: 0.25 }, blue_egg: { g: 0.03, drag: 0.99, size: 0.25 }, brown_egg: { g: 0.03, drag: 0.99, size: 0.25 },
+  snowball: { g: 0.03, drag: 0.99, size: 0.25 }, ice_ball: { g: 0.03, drag: 0.99, size: 0.25 }, egg: { g: 0.03, drag: 0.99, size: 0.25 }, blue_egg: { g: 0.03, drag: 0.99, size: 0.25 }, brown_egg: { g: 0.03, drag: 0.99, size: 0.25 },
   ender_pearl: { g: 0.03, drag: 0.99, size: 0.25 }, splash_potion: { g: 0.05, drag: 0.99, size: 0.25 }, lingering_potion: { g: 0.05, drag: 0.99, size: 0.25 },
   experience_bottle: { g: 0.07, drag: 0.99, size: 0.25 }, llama_spit: { g: 0.06, drag: 0.99, size: 0.25 },
   fireball: { g: 0, drag: 0.95, accel: 0.1, size: 1 }, small_fireball: { g: 0, drag: 0.95, accel: 0.1, size: 0.3125 }, dragon_fireball: { g: 0, drag: 0.95, accel: 0.1, size: 1 },
@@ -48,12 +48,13 @@ const MOTION: Record<string, { g: number; drag: number; accel?: number; size: nu
 export type TypeInfo = [number, number, number, number, number, boolean, boolean, string];
 
 type V3 = [number, number, number];
-/** PositionPath: where it ends up, and the steps on the way with their ticks (Stepped) */
-interface Path { end: V3; steps: { pos: V3; ticks: number }[] | null }
+/** PositionPath: where it ends up, and the steps on the way with their ticks (Stepped, which may start at once) */
+interface Path { end: V3; steps: { pos: V3; ticks: number }[] | null; now?: boolean }
 
 const wrapDeg = (a: number) => { a %= 360; if (a >= 180) a -= 360; if (a < -180) a += 360; return a; };
 const rotLerp = (t: number, a: number, b: number) => a + t * wrapDeg(b - a);
 const lerp = (t: number, a: number, b: number) => a + t * (b - a);
+const f = Math.fround;
 /** VecDeltaCodec.encode and decode */
 const enc = (v: number) => Math.round(v * 4096);
 const dec = (v: number) => v / 4096;
@@ -77,7 +78,8 @@ export { defaultSkin } from './skins';
 
 /**
  * An entity's interpolation (AbstractInterpolationHandler): towards the position and turn the server last gave over a number
- * of steps (Linear), or along the path of steps it gave with their ticks, a little faster when it falls behind (Stepped).
+ * of steps (Linear), or along the path of steps it gave (Stepped: SteppedInterpolationHandler, 26.4), each step weighed by
+ * its ticks (a step of its own by the entity's update interval) and the whole of them walked in the steps the handler has.
  * What the entity moved by itself in between moves the target along with it
  */
 class Interp {
@@ -85,15 +87,16 @@ class Interp {
   tx = 0; ty = 0; tz = 0; tyRot = 0; txRot = 0;
   /** Linear: the steps left */
   remaining = 0;
-  /** Stepped: the steps queued, the last one reached, the ticks into the current step and those left, the pace */
-  queue: { x: number; y: number; z: number; yRot: number; xRot: number; ticks: number }[] = [];
-  last = { x: 0, y: 0, z: 0, yRot: 0, xRot: 0 };
-  cur = 0; left = 0; speed = 1;
+  /** Stepped: the steps queued with the weight each has left, where the walk has got to, the ticks and the weight left */
+  queue: { x: number; y: number; z: number; yRot: number; xRot: number; weight: number }[] = [];
+  cur = { x: 0, y: 0, z: 0, yRot: 0, xRot: 0 };
+  ticksLeft = 0; totalWeight = 0;
   /** where the entity was after the last interpolation (lastPositionAndRotation) */
   lx = 0; ly = 0; lz = 0; lyRot = 0; lxRot = 0;
-  constructor(readonly stepped: boolean, public steps: number) {}
-  get active(): boolean { return this.stepped ? this.queue.length > 0 : this.remaining > 0; }
-  cancel() { this.remaining = 0; this.queue.length = 0; this.left = 0; this.speed = 1; }
+  /** `steps`: interpolationSteps; `interval`: Stepped's weight of a step of its own (the type's update interval) */
+  constructor(readonly stepped: boolean, public steps: number, readonly interval = steps) {}
+  get active(): boolean { return this.stepped ? this.ticksLeft > 0 : this.remaining > 0; }
+  cancel() { this.remaining = 0; this.queue.length = 0; this.ticksLeft = 0; this.totalWeight = 0; }
   private is(x: number, y: number, z: number, yRot: number, xRot: number) { return this.tx === x && this.ty === y && this.tz === z && this.tyRot === yRot && this.txRot === xRot; }
   /** interpolateTo: a new target (a step of none snaps there) */
   to(e: REntity, p: Path, yRot: number, xRot: number) {
@@ -101,15 +104,18 @@ class Interp {
     if (this.active && this.is(p.end[0], p.end[1], p.end[2], yRot, xRot)) return;
     if (!this.stepped) { this.remaining = this.steps; }
     else {
-      if (!this.active) { this.last = { x: e.x, y: e.y, z: e.z, yRot: e.yRot, xRot: e.xRot }; this.cur = 1; }
-      const add = (x: number, y: number, z: number, yr: number, xr: number, ticks: number) => { this.queue.push({ x, y, z, yRot: yr, xRot: xr, ticks }); this.left += ticks; };
-      if (p.end[0] === this.tx && p.end[1] === this.ty && p.end[2] === this.tz) add(p.end[0], p.end[1], p.end[2], yRot, xRot, this.steps);
-      else if (!p.steps) add(p.end[0], p.end[1], p.end[2], yRot, xRot, this.steps);
+      // (startInterpolating: a path that starts at once drops what was left of the last)
+      if (p.now) this.cancel();
+      if (!this.active) this.cur = { x: e.x, y: e.y, z: e.z, yRot: e.yRot, xRot: e.xRot };
+      const add = (x: number, y: number, z: number, yr: number, xr: number, weight: number) => { this.queue.push({ x, y, z, yRot: yr, xRot: xr, weight }); this.totalWeight = f(this.totalWeight + weight); };
+      if (p.end[0] === this.tx && p.end[1] === this.ty && p.end[2] === this.tz) add(p.end[0], p.end[1], p.end[2], yRot, xRot, this.interval);
+      else if (!p.steps) add(p.end[0], p.end[1], p.end[2], yRot, xRot, this.interval);
       else if (yRot === this.tyRot && xRot === this.txRot) for (const s of p.steps) add(s.pos[0], s.pos[1], s.pos[2], yRot, xRot, s.ticks);
       else {
         const total = p.steps.reduce((a, s) => a + s.ticks, 0); let off = 0;
-        for (const s of p.steps) { off += s.ticks; const a = Math.fround(off / total); add(s.pos[0], s.pos[1], s.pos[2], rotLerp(a, this.tyRot, yRot), lerp(a, this.txRot, xRot), s.ticks); }
+        for (const s of p.steps) { off += s.ticks; const a = f(off / total); add(s.pos[0], s.pos[1], s.pos[2], f(rotLerp(a, this.tyRot, yRot)), f(lerp(a, this.txRot, xRot)), s.ticks); }
       }
+      this.ticksLeft = this.steps;
     }
     this.tx = p.end[0]; this.ty = p.end[1]; this.tz = p.end[2]; this.tyRot = yRot; this.txRot = xRot;
     this.lx = e.x; this.ly = e.y; this.lz = e.z; this.lyRot = e.yRot; this.lxRot = e.xRot;
@@ -127,35 +133,38 @@ class Interp {
       e.yRot = rotLerp(a, e.yRot, this.tyRot); e.xRot = lerp(a, e.xRot, this.txRot);
       this.remaining--;
     } else {
-      // getNewPositionAndRotation, then advance at the relative tick speed (1)
-      let done = true;
-      while (this.queue.length) {
-        const s = this.queue[0];
-        if (this.cur < s.ticks) {
-          const a = this.cur / s.ticks, l = this.last;
-          e.x = lerp(a, l.x, s.x); e.y = lerp(a, l.y, s.y); e.z = lerp(a, l.z, s.z); e.yRot = rotLerp(a, l.yRot, s.yRot); e.xRot = lerp(a, l.xRot, s.xRot);
-          done = false; break;
-        }
-        this.cur -= s.ticks; this.last = { x: s.x, y: s.y, z: s.z, yRot: s.yRot, xRot: s.xRot }; this.queue.shift();
-      }
-      if (done) { e.x = this.tx; e.y = this.ty; e.z = this.tz; e.yRot = this.tyRot; e.xRot = this.txRot; }
-      let ticks = 1;
-      const target = Math.max(this.left / this.steps, 1);
-      this.speed = lerp(1 / this.steps, this.speed, target);
-      if (ticks * this.speed < this.left) ticks *= this.speed; else { ticks = this.left; this.speed = 1; }
-      this.cur += ticks; this.left -= ticks;
+      // advance at the relative tick speed (1): the weight that much of the ticks left walks, then where the walk is
+      const ticks = 1, by = f(f(ticks * this.totalWeight) / this.ticksLeft);
+      this.totalWeight = f(this.totalWeight - by); this.ticksLeft = f(this.ticksLeft - ticks);
+      if (!this.walk(by)) { this.queue.length = 0; this.ticksLeft = 0; this.totalWeight = 0; }
+      const c = this.cur; e.x = c.x; e.y = c.y; e.z = c.z; e.yRot = c.yRot; e.xRot = c.xRot;
     }
     this.lx = e.x; this.ly = e.y; this.lz = e.z; this.lyRot = e.yRot; this.lxRot = e.xRot;
+  }
+  /** advanceToNextStep: along the queued steps by a weight (false: past the last of them) */
+  private walk(by: number): boolean {
+    while (this.queue.length) {
+      const s = this.queue[0], w = s.weight, c = this.cur;
+      if (by < w) {
+        const a = f(by / w);
+        if (a > 0) { c.x = lerp(a, c.x, s.x); c.y = lerp(a, c.y, s.y); c.z = lerp(a, c.z, s.z); c.yRot = f(rotLerp(a, c.yRot, s.yRot)); c.xRot = f(lerp(a, c.xRot, s.xRot)); }
+        s.weight = f(s.weight - by);
+        return true;
+      }
+      by = f(by - w);
+      this.cur = { x: s.x, y: s.y, z: s.z, yRot: s.yRot, xRot: s.xRot }; this.queue.shift();
+    }
+    return false;
   }
   private addDelta(dx: number, dy: number, dz: number) {
     this.tx += dx; this.ty += dy; this.tz += dz;
     for (const s of this.queue) { s.x += dx; s.y += dy; s.z += dz; }
-    this.last.x += dx; this.last.y += dy; this.last.z += dz;
+    this.cur.x += dx; this.cur.y += dy; this.cur.z += dz;
   }
   private addRotation(dy: number, dx: number) {
     this.tyRot += dy; this.txRot += dx;
     for (const s of this.queue) { s.yRot += dy; s.xRot += dx; }
-    this.last.yRot += dy; this.last.xRot += dx;
+    this.cur.yRot += dy; this.cur.xRot += dx;
   }
 }
 
@@ -208,6 +217,8 @@ function interpOf(type: string, info: TypeInfo, living: boolean): Interp | null 
   if (type === 'experience_orb' || type === 'fishing_bobber' || type === 'minecart' || type.endsWith('_minecart')) return new Interp(false, 3);
   if (type.endsWith('_boat') || type.endsWith('_raft')) return new Interp(false, 3);
   if (type === 'block_display' || type === 'item_display' || type === 'text_display') return new Interp(false, 0);
+  // (Player: SteppedInterpolationHandler.create(this, 3), the steps weighed by its update interval; the rest by theirs)
+  if (type === 'player') return new Interp(true, 3, Math.max(1, info[3]));
   if (living) return new Interp(true, Math.max(1, info[3]));
   return null;
 }
@@ -258,9 +269,10 @@ export class RemoteEntities {
       const b = e?.base ?? [0, 0, 0], at = (xa: number, ya: number, za: number, from: V3): V3 => (xa === 0 && ya === 0 && za === 0 ? from : [xa === 0 ? from[0] : dec(enc(from[0]) + xa), ya === 0 ? from[1] : dec(enc(from[1]) + ya), za === 0 ? from[2] : dec(enc(from[2]) + za)]);
       if (steps <= 0) { const p = at(r.i16(), r.i16(), r.i16(), b); path = { end: p, steps: null }; }
       else {
-        const list: { pos: V3; ticks: number }[] = []; let from = b;
+        // (VecDelta.Stepped: whether it starts at once, then each step from the one before)
+        const now = r.bool(), list: { pos: V3; ticks: number }[] = []; let from = b;
         for (let i = 0; i < steps; i++) { const ticks = r.varInt(), p = at(r.i16(), r.i16(), r.i16(), from); list.push({ pos: p, ticks }); from = p; }
-        path = { end: list[list.length - 1].pos, steps: list };
+        path = { end: list[list.length - 1].pos, steps: list, now };
       }
     } else onGround = false;
     let yRot: number | null = null, xRot: number | null = null;
@@ -290,16 +302,19 @@ export class RemoteEntities {
     if (e.interp) e.moveTo({ end: [x, y, z], steps: null }, yRot, xRot); else e.snap(x, y, z, yRot, xRot);
     e.onGround = onGround;
   }
-  /** ClientboundEntityPositionSyncPacket: where it really is (far away, it jumps there) */
+  /** ClientboundEntityPositionSyncPacket: where it really is (far away, it jumps there), and its head's turn (26.4) */
   sync(r: Reader) {
     const id = r.varInt(), kind = r.varInt();
     let path: Path;
     if (kind === 0) path = { end: [r.f64(), r.f64(), r.f64()], steps: null };
-    else { const steps = r.list(() => ({ pos: [r.f64(), r.f64(), r.f64()] as V3, ticks: r.varInt() })); path = { end: steps.length ? steps[steps.length - 1].pos : [0, 0, 0], steps }; }
-    const yRot = r.f32(), xRot = r.f32(), onGround = r.bool();
+    else { const steps = r.list(() => ({ pos: [r.f64(), r.f64(), r.f64()] as V3, ticks: r.varInt() })), now = r.bool(); path = { end: steps.length ? steps[steps.length - 1].pos : [0, 0, 0], steps, now }; }
+    const yRot = r.f32(), xRot = r.f32(), yHeadRot = r.f32(), onGround = r.bool();
     const e = this.byId.get(id); if (!e) return;
     e.base = path.end;
     if (e.local) return;
+    // (Entity.lerpHeadTo: a living thing's head over three ticks; the rest have none)
+    e.headYaw = yHeadRot;
+    const m = e.mob; if (m) { m.lerpYHeadRot = yHeadRot; m.lerpHeadSteps = 3; }
     const far = (e.x - path.end[0]) ** 2 + (e.y - path.end[1]) ** 2 + (e.z - path.end[2]) ** 2 > 4096;
     if (far) { e.interp?.cancel(); e.snap(path.end[0], path.end[1], path.end[2], yRot, xRot); e.ox = e.x; e.oy = e.y; e.oz = e.z; }
     else e.moveTo(path, yRot, xRot);
@@ -311,11 +326,23 @@ export class RemoteEntities {
     e.headYaw = yaw;
     const m = e.mob; if (m) { m.lerpYHeadRot = yaw; m.lerpHeadSteps = 3; }
   }
-  motion(r: Reader) {
-    const id = r.varInt(), [vx, vy, vz] = r.lpVec3(), e = this.byId.get(id); if (!e) return;
+  /**
+   * ClientboundSetEntityMotionPacket, and 26.4's ClientboundAddEntityMotionPacket (`add`: the impulse goes on what it had):
+   * Entity.lerpMotion, the player's own motion too (a hit's knockback, a blast's push)
+   */
+  motion(r: Reader, add = false) {
+    const id = r.varInt(), [ix, iy, iz] = r.lpVec3();
+    if (id === this.s.playerId) {
+      const p = this.s.g.player;
+      if (add) { p.vx += ix; p.vy += iy; p.vz += iz; } else { p.vx = ix; p.vy = iy; p.vz = iz; }
+      return;
+    }
+    const e = this.byId.get(id); if (!e) return;
+    const vx = add ? e.vx + ix : ix, vy = add ? e.vy + iy : iy, vz = add ? e.vz + iz : iz;
     e.vx = vx; e.vy = vy; e.vz = vz;
     if (e.puppet.kind === 'item') { const it = e.puppet.item; it.vx = vx; it.vy = vy; it.vz = vz; }
     else if (e.puppet.kind === 'orb') { const o = e.puppet.orb; o.vx = vx; o.vy = vy; o.vz = vz; }
+    else if (e.local && e.puppet.kind === 'boat') { const b = e.puppet.boat; b.vx = vx; b.vy = vy; b.vz = vz; }
   }
   /** ClientboundSetEntityDataPacket */
   setData(r: Reader) {
@@ -363,9 +390,11 @@ export class RemoteEntities {
       this.s.g.projectiles.fireworks(e.x, e.y, e.z, e.vx, e.vy, e.vz, st?.fireworks?.explosions ?? []);
       return;
     }
-    // ThrowableItemProjectile.handleEntityEvent(3): a snowball or an egg breaks into bits of itself
-    if (ev === 3 && e.puppet.kind === 'body' && (e.type === 'snowball' || e.type.endsWith('egg'))) {
-      for (let i = 0; i < 8; i++) this.s.g.effects.item(e.type, e.x, e.y, e.z, 0, 0, 0);
+    // ThrowableBallProjectile and ThrownEgg.handleEntityEvent(3): a snowball, an ice ball or an egg breaks into bits of
+    // the item it is
+    if (ev === 3 && e.puppet.kind === 'body' && (e.type === 'snowball' || e.type === 'ice_ball' || e.type.endsWith('egg'))) {
+      const it = (e.puppet.body as unknown as { item?: unknown }).item, item = typeof it === 'string' ? it : e.type;
+      for (let i = 0; i < 8; i++) this.s.g.effects.item(item, e.x, e.y, e.z, 0, 0, 0);
       return;
     }
     if (m) {
@@ -563,7 +592,7 @@ export class RemoteEntities {
         if (t === 'trident') a.trident = { stack: { id: 'trident', count: 1 }, loyalty: 0, dealt: false, returning: false, ret: 0 };
         P.arrows.push(a); return [a, P.arrows as Body[]];
       }
-      case 'snowball': case 'egg': case 'blue_egg': case 'brown_egg': case 'ender_pearl': case 'splash_potion': case 'lingering_potion': case 'experience_bottle': {
+      case 'snowball': case 'ice_ball': case 'egg': case 'blue_egg': case 'brown_egg': case 'ender_pearl': case 'splash_potion': case 'lingering_potion': case 'experience_bottle': {
         const th: Thrown = { ...at, item: t, potion: 'water', owner: null, leftOwner: true };
         P.thrown.push(th); return [th, P.thrown as Body[]];
       }

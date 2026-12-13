@@ -13,6 +13,8 @@ const ATTRS: Record<string, AttrDef> = {
   'visual/cloud_color': { type: 'argb', def: [0, 0, 0, 0] }, 'visual/cloud_height': { type: 'float', def: 192.33 },
   'visual/sun_angle': { type: 'angle', def: 0 }, 'visual/moon_angle': { type: 'angle', def: 0 }, 'visual/star_angle': { type: 'angle', def: 0 },
   'visual/moon_phase': { type: 'enum', def: 'full_moon' }, 'visual/star_brightness': { type: 'float', def: 0, min: 0, max: 1 },
+  // (26.4: the overworld's sky hides what is below the horizon behind the fog's colour; set by the dimension type)
+  'visual/has_sky_occluder': { type: 'bool', def: false },
   'visual/block_light_tint': { type: 'rgb', def: rgb(0xffd88c) }, 'visual/sky_light_color': { type: 'rgb', def: rgb(0xffffff) },
   'visual/sky_light_factor': { type: 'float', def: 1, min: 0, max: 1 }, 'visual/night_vision_color': { type: 'rgb', def: rgb(0x999999) },
   'visual/ambient_light_color': { type: 'rgb', def: rgb(0) }, 'gameplay/sky_light_level': { type: 'float', def: 15, min: 0, max: 15 }, 'gameplay/monsters_burn': { type: 'bool', def: false },
@@ -32,7 +34,7 @@ const ATTRS: Record<string, AttrDef> = {
   'gameplay/villager_activity': { type: 'enum', def: 'minecraft:idle' }, 'gameplay/baby_villager_activity': { type: 'enum', def: 'minecraft:idle' },
 };
 /** the attributes that are not spatially interpolated: they are taken at one place, not blended over the biomes around it */
-const POINT = new Set(['audio/background_music', 'audio/music_volume', 'audio/ambient_sounds', 'visual/ambient_particles', 'visual/default_dripstone_particle', 'audio/firefly_bush_sounds',
+const POINT = new Set(['visual/has_sky_occluder', 'audio/background_music', 'audio/music_volume', 'audio/ambient_sounds', 'visual/ambient_particles', 'visual/default_dripstone_particle', 'audio/firefly_bush_sounds',
   'gameplay/snow_golem_melts', 'gameplay/cat_waking_up_gift_chance', 'gameplay/surface_slime_spawn_chance', 'gameplay/villager_activity', 'gameplay/baby_villager_activity']);
 const fr = Math.fround;
 function parse(def: AttrDef, v: any): Val {

@@ -171,12 +171,13 @@ export class Axolotl extends BrainMob {
     const M = this.mem, w = this.world;
     if (M.has('attack_target') || M.has('walk_target')) return;
     const bx = Math.floor(this.x), by = Math.floor(this.y), bz = Math.floor(this.z);
-    if (isWaterBlock(w, bx, by, bz)) return;
+    // (26.4: FluidState.isSourceOfType, sources of water only)
+    if ((w.info.fluid[w.getState(bx, by, bz)] & 7) === 5) return;
     if (now < this.findLiquidAt) { this.findLiquidAt = now + 22; return; }
     let found: number[] | null = null;
     for (const [x, y, z] of withinManhattan(bx, by, bz, 6, 6, 6)) {
       if (x === bx && z === bz) continue;
-      if (w.blocks.name(w.getState(x, y, z)) !== 'water') continue;
+      if (w.blocks.name(w.getState(x, y, z)) !== 'water' || !(w.info.fluid[w.getState(x, y, z)] & 4)) continue;
       if (w.info.flags[w.getState(x, y + 1, z)] & F.AIR) { found = [x, y, z]; break; }
       if (!found && (x + 0.5 - this.x) ** 2 + (y + 0.5 - this.y) ** 2 + (z + 0.5 - this.z) ** 2 >= 2.25) found = [x, y, z];
     }

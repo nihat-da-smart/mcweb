@@ -91,11 +91,11 @@ export class BreakDoorGoal extends DoorInteractGoal {
     const progress = Math.trunc(f(f(this.breakTime / 240) * 10));
     if (progress !== this.last) { w.breakProgress?.(m.id, x, y, z, progress); this.last = progress; }
     if (this.breakTime === 240 && this.allowed()) {
-      const s = w.getState(x, y, z);
       w.removeBlock?.(x, y, z);
-      // level events 1021 and 2001
-      w.sound('entity.zombie.break_wooden_door', x + 0.5, y + 0.5, z + 0.5, 2, (m.rnd.float() - m.rnd.float()) * 0.2 + 1);
-      w.breakEffect(x, y, z, s);
+      // level event 1021 (26.4: not from a silent mob), then LevelEvent.playParticlesAndSoundDestroyBlock of the block as it is
+      // now (gone: nothing shows)
+      if (!m.data.silent) w.sound('entity.zombie.break_wooden_door', x + 0.5, y + 0.5, z + 0.5, 2, (m.rnd.float() - m.rnd.float()) * 0.2 + 1);
+      w.breakEffect(x, y, z, w.getState(x, y, z), !!m.data.silent);
     }
   }
 }

@@ -1,5 +1,6 @@
 // CloneCommands (a box of blocks, with their block entities and waiting ticks, copied or moved elsewhere) and
-// FillBiomeCommand (the biome of every 4 x 4 x 4 cell in a box).
+// FillBiomeCommand (the biome of every block in a box).
+import { blockBiomeCell } from '../../../engine/world';
 import { command, type Cmd } from '../engine';
 import { blockPosOf, type Coords } from '../selector';
 import type { BlockArg } from '../../brigadier';
@@ -34,8 +35,6 @@ function clone(c: Cmd, filter: ((x: number, y: number, z: number) => boolean) | 
   const area = (hi[0] - lo[0] + 1) * (hi[1] - lo[1] + 1) * (hi[2] - lo[2] + 1), limit = g.rules.maxBlockModifications;
   if (area > limit) throw c.fail('commands.clone.toobig', limit, area);
   if (!chunksAt(c, lo, hi) || !chunksAt(c, dlo, dmax)) throw c.fail('argument.pos.unloaded');
-  // (no block of a debug world changes)
-  if (g.isDebugLevel(toDim)) throw c.fail('commands.clone.failed');
   const solid: Info[] = [], withEntity: Info[] = [], other: Info[] = [], clear: number[][] = [];
   const off = [dlo[0] - lo[0], dlo[1] - lo[1], dlo[2] - lo[2]];
   for (let z = lo[2]; z <= hi[2]; z++) for (let y = lo[1]; y <= hi[1]; y++) for (let x = lo[0]; x <= hi[0]; x++) {
@@ -82,28 +81,30 @@ for (const from of ['', 'from sourceDimension ']) for (const to of ['', 'to targ
   }
 }
 
-// ---------------- FillBiomeCommand
-const quantize = (v: number) => (v >> 2) << 2;
+// ---------------- FillBiomeCommand (26.4: block by block, as a chunk keeps a biome for each block)
 function fillBiome(c: Cmd, filter: ((biome: string) => boolean) | null): number {
   const g = c.g, w = g.world;
   const a = loadedIn(c, 'from', c.src.dim), b = loadedIn(c, 'to', c.src.dim), biome = c.get<string>('biome'), target = w.biomeNames.indexOf(biome.includes(':') ? biome : 'minecraft:' + biome);
-  const qa = a.map(quantize), qb = b.map(quantize), lo = [0, 1, 2].map((i) => Math.min(qa[i], qb[i])), hi = [0, 1, 2].map((i) => Math.max(qa[i], qb[i]));
+  const lo = [0, 1, 2].map((i) => Math.min(a[i], b[i])), hi = [0, 1, 2].map((i) => Math.max(a[i], b[i]));
   const volume = (hi[0] - lo[0] + 1) * (hi[1] - lo[1] + 1) * (hi[2] - lo[2] + 1), limit = g.rules.maxBlockModifications;
   if (volume > limit) throw c.fail('commands.fillbiome.toobig', limit, volume);
   const chunks: [number, number][] = [];
   for (let cz = lo[2] >> 4; cz <= hi[2] >> 4; cz++) for (let cx = lo[0] >> 4; cx <= hi[0] >> 4; cx++) { if (!w.isLoaded(cx << 4, cz << 4)) throw c.fail('argument.pos.unloaded'); chunks.push([cx, cz]); }
   if (target < 0) throw c.fail('commands.fillbiome.no_changes');
   let changed = 0; const touched: [number, number][] = [];
-  // (ChunkAccess.fillBiomesFromNoise: every cell of each chunk's sections, the cells inside the box and passing the filter set)
-  const minQ = w.minY >> 2, maxQ = (w.buildTop >> 2) - 1;
+  // (ChunkAccess.fillBiomes: every block of each chunk, those inside the box whose biome passes the filter set; the world's
+  // height is the chunk's)
+  const y0 = Math.max(lo[1], w.minY), y1 = Math.min(hi[1], w.buildTop - 1);
   for (const [cx, cz] of chunks) {
-    const before = changed;
-    for (let qy = minQ; qy <= maxQ; qy++) for (let qz = cz << 2; qz < (cz << 2) + 4; qz++) for (let qx = cx << 2; qx < (cx << 2) + 4; qx++) {
-      const bx = qx << 2, by = qy << 2, bz = qz << 2;
-      if (bx < lo[0] || bx > hi[0] || by < lo[1] || by > hi[1] || bz < lo[2] || bz > hi[2]) continue;
-      const cur = w.biomeQuart(qx, qy, qz);
+    const before = changed; let arr: Uint8Array | null = null;
+    const x0 = Math.max(lo[0], cx << 4), x1 = Math.min(hi[0], (cx << 4) + 15), z0 = Math.max(lo[2], cz << 4), z1 = Math.min(hi[2], (cz << 4) + 15);
+    for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) {
+      const cur = g.biomeIndexAt(x, y, z);
       if (filter && !filter(w.biomeNames[cur] ?? '')) continue;
-      if (cur !== target) { changed++; w.setBiomeQuart(qx, qy, qz, target); }
+      if (cur === target) continue;
+      arr ??= w.blockBiomesOf(cx, cz, g.biomeIndexAt);
+      if (!arr) continue;
+      arr[blockBiomeCell(x, y, z)] = target; changed++;
     }
     if (changed !== before) touched.push([cx, cz]);
   }

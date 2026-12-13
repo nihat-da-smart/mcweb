@@ -2,6 +2,8 @@
 // and the line overlays some of them switch on (entity hit boxes, chunk borders).
 import type { Game } from './game';
 import { GameModeSwitcherScreen } from '../ui/screens';
+import { reducedInfo, toggleDebugOptions, DebugOptionsScreen } from '../ui/debugscreen';
+import { javaFixed } from '../game/cmd/javanum';
 import type { GameMode } from '../game/survival';
 
 export interface LineBatch { rgba: number[]; /** camera relative end points, two per line */ pts: number[]; }
@@ -12,22 +14,36 @@ const box = (out: number[], x0: number, y0: number, z0: number, x1: number, y1: 
 };
 
 export class DebugKeys {
-  /** DebugScreenEntries.ENTITY_HITBOXES and CHUNK_BORDERS */
-  hitboxes = false; chunkBorders = false;
+  /** DebugScreenEntries.ENTITY_HITBOXES and CHUNK_BORDERS, as the debug screen's list has them now */
+  get hitboxes() { return this.game.debugOverlay.list.isCurrentlyEnabled('entity_hitboxes'); }
+  get chunkBorders() { return this.game.debugOverlay.list.isCurrentlyEnabled('chunk_borders'); }
   constructor(private game: Game) {}
   private say(key: string, ...a: (string | number)[]) { this.game.debugChat(this.game.uiAssets.tr(key, ...a)); }
   private clip(text: string) { void navigator.clipboard?.writeText(text).catch(() => {}); }
 
+  /** the debug keys with no world (the title screen and its menus): the debug options and the debug screen's charts */
+  handleMenu(key: string): boolean {
+    const g = this.game, k = g.options.keys;
+    let did = false;
+    if (k.debugDebugOptions.matches(key)) { toggleDebugOptions(g); did = true; }
+    if (k.debugFpsCharts.matches(key)) { g.debugOverlay.toggleFpsCharts(); did = true; }
+    if (k.debugLightmapTexture.matches(key)) { g.debugOverlay.toggleLightmapTexture(); did = true; }
+    for (const none of [k.debugProfilingChart, k.debugNetworkCharts]) if (none.matches(key)) did = true;
+    if (did && g.ui.screen instanceof DebugOptionsScreen) g.ui.screen.refresh();
+    return did;
+  }
   /** true when the key did something: it then does not act as a normal key, and releasing F3 leaves the overlay alone */
   handle(key: string, e: KeyboardEvent): boolean {
     const g = this.game, k = g.options.keys, o = g.options, sv = g.survival, p = g.player;
     let did = false;
     if (k.debugReloadChunk.matches(key)) { g.world.reloadAll(); this.say('debug.reload_chunks.message'); did = true; }
-    if (k.debugShowHitboxes.matches(key)) { this.hitboxes = !this.hitboxes; this.say(this.hitboxes ? 'debug.show_hitboxes.on' : 'debug.show_hitboxes.off'); did = true; }
+    // (the debug renderers are entries of the debug screen's list: always on, or with the overlay while it shows)
+    const list = g.debugOverlay.list, reduced = reducedInfo(g);
+    if (k.debugShowHitboxes.matches(key) && !reduced) { this.say(list.toggleStatus('entity_hitboxes') ? 'debug.show_hitboxes.on' : 'debug.show_hitboxes.off'); did = true; }
     if (k.debugClearChat.matches(key)) { g.chatHud.clear(false); did = true; }
-    if (k.debugShowChunkBorders.matches(key)) { this.chunkBorders = !this.chunkBorders; this.say(this.chunkBorders ? 'debug.chunk_boundaries.on' : 'debug.chunk_boundaries.off'); did = true; }
+    if (k.debugShowChunkBorders.matches(key) && !reduced) { this.say(list.toggleStatus('chunk_borders') ? 'debug.chunk_boundaries.on' : 'debug.chunk_boundaries.off'); did = true; }
     if (k.debugShowAdvancedTooltips.matches(key)) { o.advancedItemTooltips = !o.advancedItemTooltips; this.say(o.advancedItemTooltips ? 'debug.advanced_tooltips.on' : 'debug.advanced_tooltips.off'); o.save(); did = true; }
-    if (k.debugCopyRecreateCommand.matches(key)) { this.copyRecreateCommand(); did = true; }
+    if (k.debugCopyRecreateCommand.matches(key)) { if (!reduced) this.copyRecreateCommand(); did = true; }
     if (k.debugSpectate.matches(key)) {
       // spectator and back to the mode before it
       if (!g.cheats) this.say('debug.creative_spectator.error');
@@ -39,14 +55,20 @@ export class DebugKeys {
       if (g.cheats) g.ui.open(new GameModeSwitcherScreen(g)); else this.say('debug.gamemodes.error');
       did = true;
     }
-    // the debug options screen, texture dumps, resource pack reloads, the profiler and its charts have no counterpart here
+    // F3 + F6: the debug options (DebugOptionsScreen), opened or closed
+    if (k.debugDebugOptions.matches(key)) { toggleDebugOptions(g); did = true; }
+    // texture dumps, the profiler and its chart, the network charts and the order of transparent things have no counterpart here
     // F3 + T: the resources loaded again (the packs read anew)
     if (k.debugReloadResourcePacks.matches(key)) { this.say('debug.reload_resourcepacks.message'); void g.reloadResourcePacks(); did = true; }
-    for (const none of [k.debugDebugOptions, k.debugDumpDynamicTextures, k.debugProfiling, k.debugProfilingChart, k.debugFpsCharts, k.debugNetworkCharts, k.debugLightmapTexture, k.debugImprovedTransparency]) if (none.matches(key)) did = true;
+    for (const none of [k.debugDumpDynamicTextures, k.debugProfiling, k.debugProfilingChart, k.debugNetworkCharts, k.debugImprovedTransparency]) if (none.matches(key)) did = true;
+    // F3 + 2: the frame (and tick) time charts; F3 + 4: the light map
+    if (k.debugFpsCharts.matches(key)) { g.debugOverlay.toggleFpsCharts(); did = true; }
+    if (k.debugLightmapTexture.matches(key)) { g.debugOverlay.toggleLightmapTexture(); did = true; }
     if (k.debugFocusPause.matches(key)) { o.pauseOnLostFocus = !o.pauseOnLostFocus; o.save(); this.say(o.pauseOnLostFocus ? 'debug.pause_focus.on' : 'debug.pause_focus.off'); did = true; }
-    if (k.debugCopyLocation.matches(key)) {
+    if (k.debugCopyLocation.matches(key) && !reduced) {
       this.say('debug.copy_location.message');
-      this.clip(`/execute in minecraft:overworld run tp @s ${p.x.toFixed(2)} ${p.y.toFixed(2)} ${p.z.toFixed(2)} ${wrapDegrees(p.yaw).toFixed(2)} ${p.pitch.toFixed(2)}`);
+      const f2 = (v: number) => javaFixed(v, 2);
+      this.clip(`/execute in ${g.world.dim} run tp @s ${f2(p.x)} ${f2(p.y)} ${f2(p.z)} ${f2(p.yaw)} ${f2(p.pitch)}`);
       did = true;
     }
     if (k.debugDumpVersion.matches(key)) {
@@ -61,12 +83,14 @@ export class DebugKeys {
       did = true;
     }
     void e;
+    // (KeyboardHandler: the debug options show what a debug key changed)
+    if (did && g.ui.screen instanceof DebugOptionsScreen) g.ui.screen.refresh();
     return did;
   }
   /** F3 + I: the command that would recreate the block or the mob under the crosshair, on the clipboard */
   private copyRecreateCommand() {
     const g = this.game, h = g.hit, m = g.mobHit;
-    if (m) { this.clip(`/summon minecraft:${m.def.type} ${m.x.toFixed(2)} ${m.y.toFixed(2)} ${m.z.toFixed(2)}`); this.say('debug.inspect.client.entity'); return; }
+    if (m) { this.clip(`/summon minecraft:${m.def.type} ${javaFixed(m.x, 2)} ${javaFixed(m.y, 2)} ${javaFixed(m.z, 2)}`); this.say('debug.inspect.client.entity'); return; }
     if (!h) return;
     const props = Object.entries(g.blocks.propsOf(h.state)).map(([k, v]) => `${k}=${v}`).join(',');
     this.clip(`/setblock ${h.x} ${h.y} ${h.z} minecraft:${g.blocks.name(h.state)}${props ? '[' + props + ']' : ''}`);
@@ -112,5 +136,4 @@ export class DebugKeys {
     return out;
   }
 }
-function wrapDegrees(v: number): number { let d = v % 360; if (d >= 180) d -= 360; if (d < -180) d += 360; return d; }
 export type { GameMode };

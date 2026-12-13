@@ -228,7 +228,7 @@ export class StatsScreen extends Screen {
     for (const w of this.widgets) if (w.visible) w.render(g, mx, my, now);
     // tooltips: an inactive tab, a header button, an item
     const ti = tabs.findIndex((t) => mx >= t.x && my >= 0 && mx < t.x + t.w && my < TAB_HEIGHT);
-    if (ti >= 0 && !tabs[ti].active) { g.tooltip(g.wrap(this.tr('gui.stats.none_found'), 170), mx, my); return; }
+    if (ti >= 0 && !tabs[ti].active) { g.widgetTooltip(g.split(this.tr('gui.stats.none_found'), 170), mx, my, tabs[ti].x, 0, tabs[ti].w, TAB_HEIGHT); return; }
     const at = inList ? this.rowAt(mx, my) : null, tip = at?.row.tooltip?.(this.rowLeft, at.y, mx, my);
     if (tip) g.tooltip(tip, mx, my);
   }

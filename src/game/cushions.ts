@@ -133,7 +133,8 @@ export class Cushions {
     c.removed = true;
     const g = this.g;
     if (g.player.vehicle === c) this.dismount(false);
-    if (died) g.vibes.post('entity_die', c.x, c.y, c.z, by === 'player' ? g.mobs.player : null);
+    // (26.4: GameEvent.ENTITY_DIE from the cushion itself; whoever broke it is behind it, getLastDamagingEntity)
+    if (died) g.vibes.post('entity_die', c.x, c.y, c.z, { thing: 'attached', owner: by === 'player' ? g.mobs.player : null });
     g.sounds.play('entity.cushion.break', 1, 1, [c.x, c.y, c.z]);
     const wool = g.blocks.id(c.color + '_wool'), gauss = () => { let s = 0; for (let i = 0; i < 6; i++) s += Math.random(); return (s - 3) / 1.2; };
     for (let i = 0; i < 10; i++) g.effects.blockDust(wool, c.x + gauss() * W / 4, c.y + H * 0.6666667 + gauss() * H / 4, c.z + gauss() * W / 4, gauss() * 0.05, gauss() * 0.05, gauss() * 0.05, Math.floor(c.x), Math.floor(c.y), Math.floor(c.z));

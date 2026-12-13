@@ -1,13 +1,13 @@
 // /forceload (ForceLoadCommand): chunks of the dimension the source is in kept loaded and ticking, 256 at a time at most.
 import { command, Tracker, type Cmd } from '../engine';
-import type { WC } from '../selector';
+import { xzOf, type Coords2 } from '../selector';
 
 /** ChunkPos.toString */
 const chunkText = (x: number, z: number) => `[${x}, ${z}]`;
 /** ColumnPosArgument.getColumnPos: the block column the coordinates fall in */
 function column(c: Cmd, name: string): [number, number] {
-  const [wx, wz] = c.get<[WC, WC]>(name), p = c.src.pos;
-  return [Math.floor(wx.rel ? p[0] + wx.v : wx.v), Math.floor(wz.rel ? p[2] + wz.v : wz.v)];
+  const xz = xzOf(c.get<Coords2>(name), c.src);
+  return [Math.floor(xz[0]), Math.floor(xz[1])];
 }
 function change(c: Cmd, from: [number, number], to: [number, number], add: boolean): number {
   const x0 = Math.min(from[0], to[0]), z0 = Math.min(from[1], to[1]), x1 = Math.max(from[0], to[0]), z1 = Math.max(from[1], to[1]);

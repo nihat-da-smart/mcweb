@@ -17,10 +17,17 @@ import { CART_TYPES, CART_HALF, CART_HEIGHT, type Cart, type CartType } from './
 import { boatKind } from './boats';
 import type { ItemStack } from './items';
 import { F } from '../shared/stateinfo';
+import { sampleFloat } from '../gen/providers';
 
 const DOWN = 0, UP = 1;
 const DX = [0, 0, 0, 0, -1, 1], DY = [-1, 1, 0, 0, 0, 0], DZ = [0, 0, -1, 1, 0, 0], OPP = [1, 0, 3, 2, 5, 4];
 const DIR: Record<string, number> = { down: 0, up: 1, north: 2, south: 3, west: 4, east: 5 };
+/** DispenseBehavior.DispenseResult: Failure (the next behaviour is tried), StoppingFailure, or Success with the stack it leaves */
+const FAIL = 0, STOP = 1;
+type DResult = typeof FAIL | typeof STOP | { rest: ItemStack | null };
+/** BlockSource: the dispenser's block entity, where it is and the way it faces */
+interface DSource { be: BlockEntity; x: number; y: number; z: number; dir: number }
+const short = (id: string) => id.replace(/^minecraft:/, '');
 /** player inventory slots of the equipment slots */
 const EQUIPMENT: Record<string, number> = { feet: 36, legs: 37, chest: 38, head: 39, offhand: 40 };
 
@@ -288,14 +295,10 @@ export class Transfer {
   }
 
   // ---------------- dispensers and droppers
-  /** LevelEvent 1000 to 1002 and 2000: the click of the mechanism and the puff of smoke out of its mouth */
-  private click(kind: number, x: number, y: number, z: number) {
-    const s = this.game.sounds, at: [number, number, number] = [x + 0.5, y + 0.5, z + 0.5];
-    if (kind === 1000) s.play('block.dispenser.dispense', 1, 1, at); else if (kind === 1001) s.play('block.dispenser.fail', 1, 1.2, at); else if (kind === 1004) s.play('entity.firework_rocket.shoot', 1, 1.2, at);
-    // (level event 1051: a wind charge thrown; 1018: a fireball shot)
-    else if (kind === 1051) s.play('entity.wind_charge.throw', 0.5, 0.4 / (Math.random() * 0.4 + 0.8), at);
-    else if (kind === 1018) s.play('entity.blaze.shoot', 2, (Math.random() - Math.random()) * 0.2 + 1, at);
-    else s.play('block.dispenser.launch', 1, 1.2, at);
+  /** LevelEvent 1000 and 1001: the click of the mechanism (26.4: a launch plays the behaviour's own sound instead) */
+  private click(kind: 1000 | 1001, x: number, y: number, z: number) {
+    const at: [number, number, number] = [x + 0.5, y + 0.5, z + 0.5];
+    if (kind === 1000) this.game.sounds.play('block.dispenser.dispense', 1, 1, at); else this.game.sounds.play('block.dispenser.fail', 1, 1.2, at);
   }
   private smoke(x: number, y: number, z: number, dir: number, kind = 'smoke') {
     const fx = this.game.effects, R = Math.random, dx = DX[dir], dy = DY[dir], dz = DZ[dir], gauss = () => (R() + R() + R() + R() - 2) * 0.866;
@@ -326,38 +329,299 @@ export class Transfer {
     }
   }
   /**
-   * DispenserBlock.dispenseFrom and DropperBlock.dispenseFrom: a slot is picked at random among the filled ones; a dropper
-   * hands one item to the container in front of it or throws it out, a dispenser does what the item calls for.
+   * DispenserBlock.dispenseFrom (26.4, for droppers too): a slot is picked at random among the filled ones and its item goes
+   * through the dispense behaviours its dispense_behavior component names (a dropper's own list: into the container in front,
+   * else out); an empty one only clicks
    */
   dispense(s: number, x: number, y: number, z: number) {
     const g = this.game, b = g.blocks, bes = this.bes, be = bes.ensure(x, y, z); if (!be) return;
-    const dir = DIR[b.get(s, 'facing')!], list = be.items!, r = g.sim.random, items = g.survival.items;
+    const dir = DIR[b.get(s, 'facing')!], list = be.items!, r = g.sim.random;
     let slot = -1, odds = 1;
     for (let i = 0; i < list.length; i++) if (list[i] && r.nextIntB(odds++) === 0) slot = i;
-    // (an empty dispenser only clicks: GameEvent.BLOCK_ACTIVATE)
-    if (slot < 0) { this.click(1001, x, y, z); if (b.name(s) !== 'dropper') g.vibes.atBlock('block_activate', x, y, z, null, s); return; }
-    const stack = list[slot]!, fx = x + DX[dir], fy = y + DY[dir], fz = z + DZ[dir];
-    /** DefaultDispenseItemBehavior: throw one out, click, smoke */
-    const throwOut = () => { this.spit(x, y, z, dir, items.copy(stack, 1)); stack.count--; this.click(1000, x, y, z); this.smoke(x, y, z, dir); };
-    /** consumeWithRemainder: one is used up; what it leaves takes the slot, or goes into the dispenser, or is thrown out */
-    let replace: ItemStack | null = null;
-    const leave = (id: string, potion?: string) => {
-      const rest: ItemStack = { id, count: 1 }; if (potion) rest.potion = potion;
-      if (--stack.count <= 0) { replace = rest; return; }
-      this.insert(be, rest);
-      if (rest.count > 0) { this.spit(x, y, z, dir, rest); this.click(1000, x, y, z); this.smoke(x, y, z, dir); }
-    };
-    if (b.name(s) === 'dropper') {
-      const into = this.anyContainerAt(fx, fy, fz);
-      if (!into) throwOut();
-      else { const one = items.copy(stack, 1); this.addItem(this.containerAt(x, y, z), into, one, OPP[dir]); if (one.count === 0) stack.count--; }
-    } else {
-      const done = this.behave(stack, x, y, z, dir, leave);
-      if (done === null) throwOut();
-      else { this.click(done ? (done === 2 ? 1002 : done === 4 ? 1004 : done === 5 ? 1051 : done === 6 ? 1018 : 1000) : 1001, x, y, z); this.smoke(x, y, z, dir); }
-    }
-    list[slot] = replace ?? (stack.count > 0 ? stack : null);
+    // (an empty one only clicks: GameEvent.BLOCK_ACTIVATE)
+    if (slot < 0) { this.click(1001, x, y, z); g.vibes.atBlock('block_activate', x, y, z, null, s); return; }
+    const stack = list[slot]!, reg = g.survival.gameData.dispenseBehaviors ?? {};
+    const key = b.name(s) === 'dropper' ? 'dropper' : short(String(g.itemData.get(stack.id, 'dispense_behavior') ?? 'default'));
+    const rest = this.runBehaviors(reg[key] ?? [], { be, x, y, z, dir }, stack);
+    list[slot] = rest && rest.count > 0 ? rest : null;
     bes.changed(be);
+  }
+  /**
+   * DispenseBehavior.dispense: the behaviours are tried in turn; the first that succeeds or stops decides (its animation, then
+   * its sound of success or failure), and the stack it leaves takes the slot; when none does, the click of a failure and smoke
+   */
+  private runBehaviors(behaviors: { type: string; [k: string]: unknown }[], src: DSource, stack: ItemStack): ItemStack | null {
+    for (const bh of behaviors) {
+      const type = short(String(bh.type)), res = this.execute(type, bh, src, stack);
+      if (res === FAIL) continue;
+      if (type !== 'insert_into_container') this.smoke(src.x, src.y, src.z, src.dir);
+      if (res === STOP) { if (type !== 'insert_into_container') this.click(1001, src.x, src.y, src.z); return stack; }
+      this.successSound(type, bh, src);
+      return res.rest;
+    }
+    this.click(1001, src.x, src.y, src.z); this.smoke(src.x, src.y, src.z, src.dir);
+    return stack;
+  }
+  /** DispenseBehavior.playSuccessSound: the click of most, the launch (or the item's own sound) of a shot, a bottle filling, a flint and steel's strike */
+  private successSound(type: string, bh: Record<string, unknown>, src: DSource) {
+    const g = this.game, { x, y, z, dir } = src, face: [number, number, number] = [x + 0.5 + DX[dir] * 0.5, y + 0.5 + DY[dir] * 0.5, z + 0.5 + DZ[dir] * 0.5];
+    if (type === 'shoot_projectile') {
+      // (DispenseSound: the dispenser's launch at 1.2 unless the behaviour gives its own, from the face of the dispenser)
+      const snd = bh.sound as { sound?: unknown; volume?: unknown; pitch?: unknown } | undefined, r = g.sim.random;
+      if (!snd) { g.sounds.play('block.dispenser.launch', 1, 1.2, face, 'block'); return; }
+      const ev = typeof snd.sound === 'string' ? snd.sound : (snd.sound as { sound_id?: string } | undefined)?.sound_id;
+      g.sounds.play(short(String(ev ?? '')), sampleFloat(snd.volume ?? 1, r), sampleFloat(snd.pitch ?? 1, r), face, 'block');
+    } else if (type === 'fill_bottle') g.sounds.play('item.bottle.fill', 1, 1, face, 'block');
+    // FlintAndSteelItem.playSound at the block in front
+    else if (type === 'ignite') g.sounds.play('item.flintandsteel.use', 1, Math.fround(g.sim.random.nextFloat()) * 0.4 + 0.8, [x + DX[dir] + 0.5, y + DY[dir] + 0.5, z + DZ[dir] + 0.5], 'block');
+    else if (type !== 'insert_into_container') this.click(1000, x, y, z);
+  }
+  /**
+   * DispenseBehavior.consumeWithRemainder: one is used up; what it leaves takes the slot when nothing is left, else goes into
+   * the dispenser, or is thrown out (with the click and the smoke)
+   */
+  private consumeWithRemainder(src: DSource, stack: ItemStack, rest: ItemStack): DResult {
+    if (--stack.count <= 0) return { rest };
+    this.insert(src.be, rest);
+    if (rest.count > 0) { this.spit(src.x, src.y, src.z, src.dir, rest); this.click(1000, src.x, src.y, src.z); this.smoke(src.x, src.y, src.z, src.dir); }
+    return { rest: stack };
+  }
+  /** DispenserBlock.getDispensePosition: the middle of the dispenser moved along its facing (and by an offset) */
+  private dispensePos(src: DSource, scale = 0.7, off: number[] = [0, 0, 0]): [number, number, number] {
+    const { x, y, z, dir } = src; return [x + 0.5 + (scale * DX[dir] + off[0]), y + 0.5 + (scale * DY[dir] + off[1]), z + 0.5 + (scale * DZ[dir] + off[2])];
+  }
+  /** the dispense behaviour types (DispenseBehaviorTypes) for the things this world has */
+  private execute(type: string, bh: Record<string, unknown>, src: DSource, stack: ItemStack): DResult {
+    const g = this.game, sv = g.survival, b = g.blocks, id = stack.id, { x, y, z, dir } = src, tx = x + DX[dir], ty = y + DY[dir], tz = z + DZ[dir];
+    const target = g.world.getState(tx, ty, tz), hit = (bx: number[]) => bx[0] < tx + 1 && bx[3] > tx && bx[1] < ty + 1 && bx[4] > ty && bx[2] < tz + 1 && bx[5] > tz;
+    const ok = (rest: ItemStack | null = stack): DResult => ({ rest });
+    /** ItemStack.hurtAndBreak: the tool wears (less with unbreaking), and is gone when it is worn out */
+    const wear = (n = 1) => {
+      if (!sv.items.damageable(stack)) return;
+      // (the bare simulation of the tests has no enchantments)
+      if (sv.ench) n = Math.trunc(sv.ench.modify(stack, 'item_damage', n, { tool: stack }, sv.erand)); if (n <= 0) return;
+      stack.damage = (stack.damage ?? 0) + n; if (stack.damage >= sv.items.maxDamage(id)) stack.count = 0;
+    };
+    switch (type) {
+      // DropItemDispenseBehavior: one is thrown out
+      case 'drop_item': this.spit(x, y, z, dir, sv.items.copy(stack, 1)); stack.count--; return ok();
+      // InsertIntoContainerDispenseBehavior (a dropper's): one goes into the container in front, quietly; a full one stops it
+      case 'insert_into_container': {
+        const into = this.anyContainerAt(tx, ty, tz); if (!into) return FAIL;
+        const one = sv.items.copy(stack, 1); this.addItem(this.containerAt(x, y, z), into, one, OPP[dir]);
+        if (one.count > 0) return STOP;
+        stack.count--; return ok();
+      }
+      // ShootProjectileDispenseBehavior: what the item makes as a projectile (ProjectileItem.asProjectile), from the middle moved
+      // along the facing by the scale and by the offset, shot along the facing at the power with the uncertainty
+      case 'shoot_projectile': {
+        const off = (bh.offset as number[] | undefined) ?? [0, 0.1, 0], [px, py, pz] = this.dispensePos(src, Number(bh.scale ?? 0.7), off);
+        const pow = Math.fround(Number(bh.power ?? 1.1)), unc = Math.fround(Number(bh.uncertainty ?? 6)), dx = DX[dir], dy = DY[dir], dz = DZ[dir];
+        if (id === 'arrow' || id === 'spectral_arrow' || id === 'tipped_arrow') g.projectiles.dispenseArrow(px, py, pz, dx, dy, dz, id, pow, unc);
+        else if (['snowball', 'egg', 'blue_egg', 'brown_egg', 'ice_ball', 'splash_potion', 'lingering_potion', 'experience_bottle'].includes(id)) g.projectiles.dispenseThrown(stack, px, py, pz, dx, dy, dz, pow, unc);
+        else if (id === 'wind_charge') g.projectiles.dispenseWindCharge(px, py, pz, dx, dy, dz, pow, unc);
+        else if (id === 'fire_charge') g.projectiles.dispenseFireCharge(px, py, pz, dx, dy, dz, pow, unc);
+        else if (id === 'firework_rocket') g.projectiles.dispenseRocket(stack, px, py, pz, dx, dy, dz, pow, unc);
+        else return FAIL;
+        stack.count--; return ok();
+      }
+      // EquipSulfurCubeDispenseBehavior: a block it can swallow goes into a sulfur cube in front
+      case 'equip_sulfur_cube': return sv.items.inTag(id, 'sulfur_cube_swallowable') && this.feedCube(stack, tx, ty, tz) ? ok() : FAIL;
+      // EquipDispenseBehavior: onto whoever in front may wear it in that slot (LivingEntity.canEquipWithDispenser)
+      case 'equip': {
+        const eq = g.itemData.get(id, 'equippable'); if (!eq || eq.dispensable === false) return FAIL;
+        if (EQUIPMENT[eq.slot] !== undefined && g.mode === 'play' && !sv.dead && !sv.spectator && hit(g.player.box()) && !sv.inv.items[EQUIPMENT[eq.slot]]) {
+          sv.inv.items[EQUIPMENT[eq.slot]] = sv.items.copy(stack, 1); stack.count--;
+          if (eq.equip_sound) g.sounds.play(String(eq.equip_sound).replace('minecraft:', ''), 1, 1, [g.player.x, g.player.y, g.player.z]);
+          return ok();
+        }
+        for (const m of g.mobs.list) if (!m.removed && m.alive && hit(m.box()) && this.equipMob(m, stack, eq)) return ok();
+        return FAIL;
+      }
+      // EquipChestBehavior: a chest onto a tame donkey, mule or llama in front that has none, with its chest sound
+      // (AbstractChestedHorse.getSlot(499): the chest slot of a tame one takes it)
+      case 'equip_chest': {
+        for (const m of g.mobs.list) {
+          if (!(m instanceof Horse) || m.removed || !m.alive || !hit(m.box()) || !m.chested || m.hasChest || !m.tamed) continue;
+          m.data.chest = true; m.data.items = new Array(m.columns * 3).fill(null);
+          const r = g.sim.random, p = Math.fround(Math.fround(Math.fround(r.nextFloat() - r.nextFloat()) * Math.fround(0.2)) + 1);
+          g.sounds.play(m.def.type === 'llama' || m.def.type === 'trader_llama' ? 'entity.llama.chest' : 'entity.donkey.chest', 1, p, [tx + 0.5, ty + 0.5, tz + 0.5], 'block');
+          stack.count--; return ok();
+        }
+        return FAIL;
+      }
+      // FillBucketDispenseBehavior: the bucket takes up what is in front (its pickup sound), else nothing
+      case 'fill_bucket': { const got = g.itemUse.scoopAt(tx, ty, tz); return got ? this.consumeWithRemainder(src, stack, { id: got, count: 1 }) : FAIL; }
+      // EmptyBucketDispenseBehavior: water, lava, a fish, a sulfur cube or powder snow goes out in front, an empty bucket left
+      case 'empty_bucket': {
+        if (id === 'water_bucket' || id === 'lava_bucket' || FISH_BUCKETS[id]) {
+          if (!g.itemUse.pourAt(id === 'lava_bucket' ? 2 : 1, tx, ty, tz)) return FAIL;
+          // MobBucketItem.checkExtraContent: the fish swims out into the water
+          if (FISH_BUCKETS[id]) g.itemUse.releaseFish(stack, tx, ty, tz);
+        } else if (id === 'sulfur_cube_bucket') {
+          // MobBucketItem.emptyContents with no fluid: the cube comes out in front, with the bucket's sound
+          g.sounds.play('item.bucket.empty_sulfur_cube', 1, 1, [tx + 0.5, ty + 0.5, tz + 0.5]);
+          g.itemUse.releaseCube(stack, tx, ty, tz);
+        } else if (id === 'powder_snow_bucket') {
+          // SolidBucketItem.emptyContents: powder snow into an empty block in front
+          if (!(g.info.flags[target] & F.AIR) || ty < g.world.minY || ty > g.sim.maxY) return FAIL;
+          g.sim.setBlock(tx, ty, tz, b.id('powder_snow'), 3);
+          g.vibes.atBlock('fluid_place', tx, ty, tz);
+          g.sounds.play('item.bucket.empty_powder_snow', 1, 1, [tx + 0.5, ty + 0.5, tz + 0.5]);
+        } else return FAIL;
+        return this.consumeWithRemainder(src, stack, { id: 'bucket', count: 1 });
+      }
+      // FillBottleDispenseBehavior: a hive full of honey in front gives a honey bottle (its bees come out), water a water bottle
+      case 'fill_bottle': {
+        let rest: ItemStack;
+        if (g.beehives.dispenserBottle(tx, ty, tz, target)) rest = { id: 'honey_bottle', count: 1 };
+        else if (g.sim.rules.fluidIn(g.info.fluid[target], 'water')) rest = { id: 'potion', count: 1, potion: 'water' };
+        else return FAIL;
+        g.vibes.atBlock('fluid_pickup', x, y, z);
+        return this.consumeWithRemainder(src, stack, rest);
+      }
+      // ConvertToMudDispenseBehavior: a water bottle turns the dirt in front to mud, splashing over the dispenser
+      case 'convert_to_mud': {
+        if (id !== 'potion' || stack.potion !== 'water' || !g.sim.rules.tag('convertible_to_mud')[target]) return FAIL;
+        const gs = () => { let u = 0, v = 0; while (u === 0) u = Math.random(); while (v === 0) v = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
+        // (ServerLevel.sendParticles of one each: where, from the level's random; how fast, the client's)
+        const r = g.sim.random;
+        for (let i = 0; i < 5; i++) { const px = x + r.nextDouble(), pz = z + r.nextDouble(); g.effects.spawn('splash', px, y + 1, pz, gs(), gs(), gs()); }
+        g.sounds.play('item.bottle.empty', 1, 1, [x + 0.5, y + 0.5, z + 0.5]);
+        g.vibes.atBlock('fluid_place', x, y, z);
+        g.sim.setBlock(tx, ty, tz, b.id('mud'), 3);
+        return this.consumeWithRemainder(src, stack, { id: 'glass_bottle', count: 1 });
+      }
+      // IgniteDispenseBehavior: a sulfur cube in front that may go off is primed; else fire where it can burn, else a campfire,
+      // a candle or a candle cake is lit, or TNT goes off; the flint and steel wears
+      case 'ignite': {
+        const tn = b.name(target), lit = b.hasProp(target, 'lit') && b.get(target, 'lit') === 'false' && b.get(target, 'waterlogged') !== 'true';
+        if (this.primeCube(tx, ty, tz)) { /* primed */ }
+        else if (g.sim.fire.canBePlacedAt(tx, ty, tz)) { g.sim.fire.place(tx, ty, tz); g.vibes.atBlock('block_place', tx, ty, tz); }
+        else if (lit && (g.info.isA(tn, 'CampfireBlock') || g.info.isA(tn, 'AbstractCandleBlock'))) { g.sim.setBlock(tx, ty, tz, b.with(target, 'lit', 'true'), 3); g.vibes.atBlock('block_change', tx, ty, tz); }
+        else if (tn === 'tnt' && g.projectiles.prime(tx, ty, tz, null)) g.sim.removeBlock(tx, ty, tz);
+        else return FAIL;
+        wear(); return ok();
+      }
+      // GrowPlantDispenseBehavior: bone meal on what grows in front (level event 1505)
+      case 'grow_plant': if (!g.bonemeal.dispense(tx, ty, tz)) return FAIL; stack.count--; return ok();
+      // ChargeRespawnAnchorDispenseBehavior: a respawn anchor in front takes a charge; a full one stops it there
+      case 'charge_respawn_anchor': {
+        if (b.name(target) !== 'respawn_anchor') return FAIL;
+        const ch = +(b.get(target, 'charges') ?? 0); if (ch === 4) return STOP;
+        const ns = b.with(target, 'charges', String(ch + 1));
+        g.sim.setBlock(tx, ty, tz, ns, 3); g.vibes.atBlock('block_change', tx, ty, tz, null, ns);
+        g.sounds.play('block.respawn_anchor.charge', 1, 1, [tx + 0.5, ty + 0.5, tz + 0.5]);
+        stack.count--; return ok();
+      }
+      // ShearDispenseBehavior: a hive full of honey in front, else leads to cut there, else a mob ready for shearing
+      // (GameEvent.SHEAR where the shears reach)
+      case 'shear': {
+        if (g.beehives.dispenserShear(tx, ty, tz, target)) { g.vibes.atBlock('shear', tx, ty, tz); wear(); return ok(); }
+        if (g.mobs.cutLeashesIn([tx, ty, tz, tx + 1, ty + 1, tz + 1])) { wear(); return ok(); }
+        for (const m of g.mobs.list) if (!m.removed && m.alive && hit(m.box()) && g.mobs.shear(m)) { g.vibes.atBlock('shear', tx, ty, tz); wear(); return ok(); }
+        return FAIL;
+      }
+      // BrushArmadilloDispenseBehavior: a scute off a grown armadillo in front (the brush wears by 16)
+      case 'brush_armadillo':
+        for (const m of g.mobs.list) if (m instanceof Armadillo && !m.removed && m.alive && hit(m.box()) && m.brushOffScute()) { wear(16); return ok(); }
+        return FAIL;
+      // PlaceArmorStandDispenseBehavior: a stand in front (EntityType.spawn: no room needed), turned the way the dispenser faces
+      // (Direction.toYRot: up and down as east), with the name and data the item carries, and its sound; it never fails
+      case 'place_armor_stand': {
+        // (EntityType.create turns it at random first, from the level's random)
+        g.sim.random.nextFloat();
+        const yRot = [270, 270, 180, 0, 90, 270][dir], m = g.mobs.spawn('armor_stand', tx + 0.5, ty, tz + 0.5, false, yRot);
+        if (m) {
+          m.yRot = m.yRotO = m.yBodyRot = m.yBodyRotO = m.yHeadRot = m.yHeadRotO = yRot;
+          if (stack.name !== undefined) m.data.customName = stack.name;
+          m.data.persistent = true; stack.count--;
+          // ArmorStandItem.playSound
+          g.sounds.play('entity.armor_stand.place', 0.75, 0.8, [m.x, m.y, m.z], 'block');
+        }
+        return ok();
+      }
+      // PlaceBlockDispenseBehavior (shulker boxes): the block goes down in front with what the item carries, facing the way the
+      // dispenser does (up when the spot has something under it: DirectionalPlaceContext's clicked face)
+      case 'place_block': {
+        if (!b.has(id)) return FAIL;
+        const face = g.info.flags[g.world.getState(tx, ty - 1, tz)] & F.AIR ? dir : UP;
+        if (!g.placement.canBeReplaced(target, id, { face, hitY: 0.5, sneaking: false }, true)) return FAIL;
+        let state = b.id(id); if (b.hasProp(state, 'facing')) state = b.with(state, 'facing', ['down', 'up', 'north', 'south', 'west', 'east'][face]);
+        // (Level.isUnobstructed: no one in the way of a closed box)
+        if ((g.mode === 'play' && !sv.spectator && hit(g.player.box())) || g.mobs.list.some((m) => m.alive && !m.removed && hit(m.box()))) return FAIL;
+        g.sim.setBlock(tx, ty, tz, state, 11);
+        const nbe = sv.blockEntities.ensure(tx, ty, tz);
+        if (nbe) {
+          if (stack.container && nbe.items) stack.container.forEach((it, i) => { if (i < nbe.items!.length) nbe.items![i] = it ? sv.items.copy(it) : null; });
+          if (stack.name !== undefined) nbe.customName = stack.name;
+          sv.blockEntities.changed(nbe);
+        }
+        g.playBlockSound(state, 4, tx, ty, tz);
+        g.vibes.atBlock('block_place', tx, ty, tz, null, state);
+        stack.count--; return ok();
+      }
+      // PlaceBoatDispenseBehavior: a boat on the water in front (or over it)
+      case 'place_boat': return g.boats && boatKind(id) && g.boats.dispense(stack, x, y, z, DX[dir], DY[dir], DZ[dir]) ? ok() : FAIL;
+      // PlaceMinecartDispenseBehavior: a cart onto the rail in front (or the one a block lower)
+      case 'place_minecart': {
+        if (!g.carts || !(CART_TYPES as string[]).includes(id)) return FAIL;
+        const R = g.sim.rails, slope = (st: number) => R.shape[st] >= 2 && R.shape[st] <= 5;
+        let off: number;
+        if (R.shape[target] >= 0) off = slope(target) ? 0.6 : 0.1;
+        else {
+          const below = g.world.getState(tx, ty - 1, tz);
+          if (!(g.info.flags[target] & F.AIR) || R.shape[below] < 0) return FAIL;
+          off = dir !== 0 && slope(below) ? -0.4 : -0.9;
+        }
+        // (AbstractMinecart.createMinecart: on its rails at once with the experimental movement)
+        const cart = g.carts.carts.add(id as CartType, x + 0.5 + DX[dir] * 1.125, Math.floor(y + 0.5) + DY[dir] + off, z + 0.5 + DZ[dir] * 1.125);
+        g.carts.carts.placed(cart);
+        g.world.markUnsaved(tx, tz);
+        stack.count--; return ok();
+      }
+      // SpawnMobDispenseBehavior: the egg's mob in front (moved down onto what is below unless it faces up)
+      case 'spawn_mob': {
+        const egg = g.itemUse.eggType(stack); if (!egg) return FAIL;
+        if (!g.mobs.spawnFromEgg(egg, tx, ty, tz, dir !== UP, false)) return FAIL;
+        stack.count--; g.vibes.atBlock('entity_place', x, y, z); return ok();
+      }
+      // SpawnTNTDispenseBehavior: lit TNT in front (when TNT may explode)
+      case 'spawn_tnt':
+        if (!g.projectiles.prime(tx, ty, tz, null, 80, false)) return FAIL;
+        g.sounds.play('entity.tnt.primed', 1, 1, [tx + 0.5, ty, tz + 0.5], 'block');
+        g.vibes.atBlock('entity_place', tx, ty, tz);
+        stack.count--; return ok();
+      // SpawnGolemFromCarvedPumpkinDispenseBehavior: on the body of a golem in front it is set in place and the golem comes alive
+      case 'spawn_golem_from_carved_pumpkin':
+        if (!(g.info.flags[target] & F.AIR) || !g.mobs.pumpkinPlaced(tx, ty, tz, false)) return FAIL;
+        g.sim.setBlock(tx, ty, tz, b.id('carved_pumpkin'), 3); g.vibes.atBlock('block_place', tx, ty, tz);
+        stack.count--; return ok();
+      // SpawnWitherFromWitherSkeletonSkullDispenseBehavior: in front of a wither's T of soul sand it is set in place (turned the
+      // way the dispenser faces) and may finish the wither
+      case 'spawn_wither_from_wither_skeleton_skull': {
+        if (!(g.info.flags[target] & F.AIR) || ty < g.world.minY + 2 || !g.mobs.witherBase(tx, ty, tz)) return FAIL;
+        const seg = dir === 2 ? 8 : dir === 3 ? 0 : dir === 4 ? 4 : 12;
+        g.sim.setBlock(tx, ty, tz, b.id('wither_skeleton_skull', { rotation: String(seg) }), 3);
+        g.vibes.atBlock('block_place', tx, ty, tz);
+        g.mobs.witherSkullPlaced(tx, ty, tz); stack.count--; return ok();
+      }
+      // TransformBlockDispenseBehavior: the block transformer (honeycomb's wax) on the block in front, from its near face
+      case 'transform_block': {
+        const r = g.itemUse.transformAt(String(bh.transformer ?? ''), tx, ty, tz, OPP[dir], stack);
+        return r === false ? FAIL : ok(r);
+      }
+    }
+    return FAIL;
+  }
+  /** IgniteDispenseBehavior.tryIgniteExplosiveEntities: the first sulfur cube in front that may go off is primed */
+  private primeCube(x: number, y: number, z: number): boolean {
+    for (const m of this.game.mobs.list) {
+      if (!(m instanceof SulfurCube) || m.removed || !m.alive) continue;
+      const b = m.box(); if (!(b[0] < x + 1 && b[3] > x && b[1] < y + 1 && b[4] > y && b[2] < z + 1 && b[5] > z)) continue;
+      if (m.canExplode()) return m.primeTime(false);
+    }
+    return false;
   }
   /** SulfurCubeBlockDispenseItemBehavior.dispenseBlock: the first sulfur cube in the block in front that takes the block in */
   private feedCube(stack: ItemStack, x: number, y: number, z: number): boolean {
@@ -367,242 +631,6 @@ export class Transfer {
       if (m.equipItem(stack)) { stack.count--; return true; }
     }
     return false;
-  }
-  /**
-   * The dispense behaviours (DispenseItemBehavior.bootStrap) for the things this world has. Returns null when the item is
-   * simply thrown out, otherwise 1 (it worked), 2 (it worked and something was launched), 4 (a rocket went off) or 0 (it
-   * failed, the dry click).
-   */
-  private behave(stack: ItemStack, x: number, y: number, z: number, dir: number, leave: (id: string, potion?: string) => void): number | null {
-    const g = this.game, sv = g.survival, b = g.blocks, id = stack.id, tx = x + DX[dir], ty = y + DY[dir], tz = z + DZ[dir];
-    const target = g.world.getState(tx, ty, tz), hit = (bx: number[]) => bx[0] < tx + 1 && bx[3] > tx && bx[1] < ty + 1 && bx[4] > ty && bx[2] < tz + 1 && bx[5] > tz;
-    /** ItemStack.hurtAndBreak: the tool wears (less with unbreaking), and is gone when it is worn out */
-    const wear = (n = 1) => {
-      if (!sv.items.damageable(stack)) return;
-      // (the bare simulation of the tests has no enchantments)
-      if (sv.ench) n = Math.trunc(sv.ench.modify(stack, 'item_damage', n, { tool: stack }, sv.erand)); if (n <= 0) return;
-      stack.damage = (stack.damage ?? 0) + n; if (stack.damage >= sv.items.maxDamage(id)) stack.count = 0;
-    };
-    // BoatDispenseItemBehavior: a boat on the water in front, else the item is thrown out
-    if (g.boats && boatKind(id)) return g.boats.dispense(stack, x, y, z, DX[dir], DY[dir], DZ[dir]);
-    // MinecartDispenseItemBehavior: a cart goes onto the rail in front (or the one a block lower), else the item is thrown out
-    if (g.carts && (CART_TYPES as string[]).includes(id)) {
-      const R = g.sim.rails, slope = (st: number) => R.shape[st] >= 2 && R.shape[st] <= 5;
-      let off: number;
-      if (R.shape[target] >= 0) off = slope(target) ? 0.6 : 0.1;
-      else {
-        const below = g.world.getState(tx, ty - 1, tz);
-        if (!(g.info.flags[target] & F.AIR) || R.shape[below] < 0) return null;
-        off = dir !== 0 && slope(below) ? -0.4 : -0.9;
-      }
-      // (AbstractMinecart.createMinecart: on its rails at once with the experimental movement)
-      const cart = g.carts.carts.add(id as CartType, x + 0.5 + DX[dir] * 1.125, Math.floor(y + 0.5) + DY[dir] + off, z + 0.5 + DZ[dir] * 1.125);
-      g.carts.carts.placed(cart);
-      g.world.markUnsaved(tx, tz);
-      stack.count--; return 1;
-    }
-    // ProjectileDispenseBehavior: arrows leave 0.7 from the middle and a tenth up, at speed 1.1 with a spread of 6
-    if (id === 'arrow' || id === 'spectral_arrow' || id === 'tipped_arrow') {
-      g.projectiles.dispenseArrow(x + 0.5 + 0.7 * DX[dir], y + 0.5 + 0.7 * DY[dir] + 0.1, z + 0.5 + 0.7 * DZ[dir], DX[dir], DY[dir], DZ[dir], id);
-      stack.count--; return 2;
-    }
-    // ProjectileDispenseBehavior for snowballs and eggs (speed 1.1, spread 6) and bottles (1.375, 3), from 0.7 out of the middle
-    if (id === 'snowball' || id === 'egg' || id === 'blue_egg' || id === 'brown_egg' || id === 'splash_potion' || id === 'lingering_potion' || id === 'experience_bottle') {
-      const bottle = !id.endsWith('egg') && id !== 'snowball';
-      g.projectiles.dispenseThrown(stack, x + 0.5 + 0.7 * DX[dir], y + 0.5 + 0.7 * DY[dir], z + 0.5 + 0.7 * DZ[dir], DX[dir], DY[dir], DZ[dir], bottle ? 1.1 * 1.25 : 1.1, bottle ? 3 : 6);
-      stack.count--; return 2;
-    }
-    // ProjectileDispenseBehavior for wind charges (WindChargeItem.createDispenseConfig): a block out of the middle, with level
-    // event 1051 for its sound
-    if (id === 'wind_charge') {
-      g.projectiles.dispenseWindCharge(x + 0.5 + DX[dir], y + 0.5 + DY[dir], z + 0.5 + DZ[dir], DX[dir], DY[dir], DZ[dir]);
-      stack.count--; return 5;
-    }
-    // ProjectileDispenseBehavior for fire charges (FireChargeItem): a small fireball a block out of the middle, shot along the
-    // facing at a block a tick and a little off (Projectile.shoot, spread 6.67), with the blaze's sound (level event 1018)
-    if (id === 'fire_charge') {
-      const r = g.sim.random, tri = (m: number, w: number) => m + w * (r.nextDouble() - r.nextDouble()), u = 0.0172275 * Math.fround(6.6666665);
-      const b = g.projectiles.shootFireball(null, x + 0.5 + DX[dir], y + 0.5 + DY[dir], z + 0.5 + DZ[dir], tri(DX[dir], 0.11485), tri(DY[dir], 0.11485), tri(DZ[dir], 0.11485), true);
-      b.vx = DX[dir] + tri(0, u); b.vy = DY[dir] + tri(0, u); b.vz = DZ[dir] + tri(0, u); b.leftOwner = true;
-      stack.count--; return 6;
-    }
-    // ProjectileDispenseBehavior for rockets (FireworkRocketItem.createDispenseConfig): from just outside the face, shot at an
-    // angle at half speed, with the rocket's own launch sound (level event 1004)
-    if (id === 'firework_rocket') {
-      g.projectiles.dispenseRocket(stack, x + 0.5 + DX[dir] * Math.fround(0.50001), y + 0.5 + DY[dir] * Math.fround(0.50001), z + 0.5 + DZ[dir] * Math.fround(0.50001), DX[dir], DY[dir], DZ[dir]);
-      stack.count--; return 4;
-    }
-    // a glass bottle fills from the water in front; else it is thrown out all the same, but with the click of a failure
-    // (OptionalDispenseItemBehavior falling back on DefaultDispenseItemBehavior.execute)
-    // (a hive full of honey in front first: its honey is bottled and its bees come out)
-    if (id === 'glass_bottle') {
-      if (g.beehives.dispenserBottle(tx, ty, tz, target)) { g.vibes.atBlock('fluid_pickup', x, y, z); leave('honey_bottle'); return 1; }
-      if ((g.info.fluid[target] & 3) !== 1) { this.spit(x, y, z, dir, sv.items.copy(stack, 1)); stack.count--; return 0; }
-      g.vibes.atBlock('fluid_pickup', x, y, z); leave('potion', 'water'); return 1;
-    }
-    // a water bottle turns the dirt in front to mud, splashing over the dispenser (any other potion is thrown out)
-    if (id === 'potion' && stack.potion === 'water' && (g.worldgen.blockTags['minecraft:convertible_to_mud'] ?? []).includes('minecraft:' + b.name(target))) {
-      const gs = () => { let u = 0, v = 0; while (u === 0) u = Math.random(); while (v === 0) v = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
-      for (let i = 0; i < 5; i++) g.effects.spawn('splash', x + Math.random(), y + 1, z + Math.random(), gs(), gs(), gs());
-      g.sounds.play('item.bottle.empty', 1, 1, [x + 0.5, y + 0.5, z + 0.5]);
-      g.vibes.atBlock('fluid_place', x, y, z);
-      g.sim.setBlock(tx, ty, tz, b.id('mud'), 3);
-      leave('glass_bottle'); return 1;
-    }
-    if (id === 'tnt') {
-      // (a sulfur cube in front swallows it instead: SulfurCubeBlockDispenseItemBehavior.dispenseBlock)
-      if (g.rules.tntExplodes && this.feedCube(stack, tx, ty, tz)) return 1;
-      if (!g.projectiles.prime(tx, ty, tz, null)) return 0;
-      g.vibes.atBlock('entity_place', tx, ty, tz);
-      stack.count--; return 1;
-    }
-    if (id === 'water_bucket' || id === 'lava_bucket' || FISH_BUCKETS[id]) {
-      if (!g.itemUse.pourAt(id === 'lava_bucket' ? 2 : 1, tx, ty, tz)) return null;
-      // MobBucketItem.checkExtraContent: the fish swims out into the water
-      if (FISH_BUCKETS[id]) g.itemUse.releaseFish(stack, tx, ty, tz);
-      leave('bucket'); return 1;
-    }
-    // MobBucketItem.emptyContents with no fluid: the sulfur cube comes out in front, with the bucket's sound
-    if (id === 'sulfur_cube_bucket') {
-      g.sounds.play('item.bucket.empty_sulfur_cube', 1, 1, [tx + 0.5, ty + 0.5, tz + 0.5]);
-      g.itemUse.releaseCube(stack, tx, ty, tz);
-      leave('bucket'); return 1;
-    }
-    if (id === 'powder_snow_bucket') {
-      // SolidBucketItem.emptyContents: powder snow into an empty block in front (else the bucket drops out)
-      if (!(g.info.flags[target] & F.AIR) || ty < g.world.minY || ty > g.sim.maxY) return null;
-      g.sim.setBlock(tx, ty, tz, b.id('powder_snow'), 3);
-      g.vibes.atBlock('fluid_place', tx, ty, tz);
-      g.sounds.play('item.bucket.empty_powder_snow', 1, 1, [tx + 0.5, ty + 0.5, tz + 0.5]);
-      leave('bucket'); return 1;
-    }
-    if (id === 'bucket') {
-      const got = g.itemUse.scoopAt(tx, ty, tz); if (!got) return null;
-      leave(got); return 1;
-    }
-    if (id === 'flint_and_steel') {
-      // the flint and steel behaviour of DispenseItemBehavior.bootStrap: fire in front where it can burn, else campfires and
-      // candles are lit and TNT goes off; with nothing to light the dispenser only clicks
-      const tn = b.name(target), unlit = b.hasProp(target, 'lit') && b.get(target, 'lit') === 'false' && b.get(target, 'waterlogged') !== 'true';
-      if (g.sim.fire.canBePlacedAt(tx, ty, tz)) { g.sim.fire.place(tx, ty, tz); g.vibes.atBlock('block_place', tx, ty, tz); }
-      else if (unlit && (g.info.isA(tn, 'CampfireBlock') || g.info.isA(tn, 'AbstractCandleBlock'))) { g.sim.setBlock(tx, ty, tz, b.with(target, 'lit', 'true'), 3); g.vibes.atBlock('block_change', tx, ty, tz); }
-      else if (tn === 'tnt') { if (!g.projectiles.prime(tx, ty, tz, null)) return 0; g.sim.removeBlock(tx, ty, tz); }
-      else return 0;
-      wear(); return 1;
-    }
-    if (id === 'bone_meal') {
-      if (!g.bonemeal.dispense(tx, ty, tz)) return 0;
-      stack.count--; return 1;
-    }
-    // the glowstone behaviour: a respawn anchor in front is charged (a full one only clicks); otherwise it is thrown out
-    if (id === 'glowstone' && b.name(target) === 'respawn_anchor') {
-      const ch = +(b.get(target, 'charges') ?? 0); if (ch >= 4) return 0;
-      const ns = b.with(target, 'charges', String(ch + 1));
-      g.sim.setBlock(tx, ty, tz, ns, 3); g.vibes.atBlock('block_change', tx, ty, tz, null, ns);
-      g.sounds.play('block.respawn_anchor.charge', 1, 1, [tx + 0.5, ty + 0.5, tz + 0.5]);
-      stack.count--; return 1;
-    }
-    // ShearsDispenseItemBehavior: a hive full of honey in front, else leads to cut there, else a mob ready for shearing
-    // (GameEvent.SHEAR where the shears reach)
-    if (id === 'shears') {
-      if (g.beehives.dispenserShear(tx, ty, tz, target)) { g.vibes.atBlock('shear', tx, ty, tz); wear(); return 1; }
-      if (g.mobs.cutLeashesIn([tx, ty, tz, tx + 1, ty + 1, tz + 1])) { wear(); return 1; }
-      for (const m of g.mobs.list) if (!m.removed && m.alive && hit(m.box()) && g.mobs.shear(m)) { g.vibes.atBlock('shear', tx, ty, tz); wear(); return 1; }
-      return 0;
-    }
-    // the armour stand's behaviour: a stand in front (EntityType.spawn: no room needed), turned the way the dispenser faces
-    // (Direction.toYRot: up and down as east), with the name and data the item carries
-    if (id === 'armor_stand') {
-      const yRot = [270, 270, 180, 0, 90, 270][dir], m = g.mobs.spawn('armor_stand', tx + 0.5, ty, tz + 0.5, false, yRot);
-      if (m) {
-        m.yRot = m.yRotO = m.yBodyRot = m.yBodyRotO = m.yHeadRot = m.yHeadRotO = yRot;
-        if (stack.name !== undefined) m.data.customName = stack.name;
-        m.data.persistent = true; stack.count--;
-      }
-      return 1;
-    }
-    // the chest's behaviour: a chest onto a tame donkey, mule or llama in front that has none; else it is thrown out
-    // (AbstractChestedHorse.getSlot(499): the chest slot of a tame one takes it)
-    if (id === 'chest') {
-      for (const m of g.mobs.list) {
-        if (!(m instanceof Horse) || m.removed || !m.alive || !hit(m.box()) || !m.chested || m.hasChest || !m.tamed) continue;
-        // (set through the slot: no chest sound, only the dispenser's click)
-        m.data.chest = true; m.data.items = new Array(m.columns * 3).fill(null); stack.count--; return 1;
-      }
-      return null;
-    }
-    // ShulkerBoxDispenseBehavior: the box goes down in front with what the item carries, facing the way the dispenser does
-    // (up when the spot has something under it: DirectionalPlaceContext's clicked face); where it cannot go, nothing happens
-    if (/(^|_)shulker_box$/.test(id) && b.has(id)) {
-      const face = g.info.flags[g.world.getState(tx, ty - 1, tz)] & F.AIR ? dir : UP;
-      if (!g.placement.canBeReplaced(target, id, { face, hitY: 0.5, sneaking: false }, true)) return 0;
-      const state = b.with(b.id(id), 'facing', ['down', 'up', 'north', 'south', 'west', 'east'][face]);
-      // (Level.isUnobstructed: no one in the way of a closed box)
-      if ((g.mode === 'play' && !sv.spectator && hit(g.player.box())) || g.mobs.list.some((m) => m.alive && !m.removed && hit(m.box()))) return 0;
-      g.sim.setBlock(tx, ty, tz, state, 11);
-      const be = sv.blockEntities.ensure(tx, ty, tz);
-      if (be) {
-        if (stack.container && be.items) stack.container.forEach((it, i) => { if (i < be.items!.length) be.items![i] = it ? sv.items.copy(it) : null; });
-        if (stack.name !== undefined) be.customName = stack.name;
-        sv.blockEntities.changed(be);
-      }
-      g.sounds.play('block.shulker_box.place', 1, 0.8, [tx + 0.5, ty + 0.5, tz + 0.5]);
-      g.vibes.atBlock('block_place', tx, ty, tz, null, state);
-      stack.count--; return 1;
-    }
-    // the brush's behaviour: a scute off a grown armadillo in front (the brush wears by 16); nothing happens else
-    if (id === 'brush') {
-      for (const m of g.mobs.list) if (m instanceof Armadillo && !m.removed && m.alive && hit(m.box()) && m.brushOffScute()) { wear(16); return 1; }
-      return 0;
-    }
-    // the honeycomb's behaviour: the copper in front takes its waxed form (level event 3003, the wax sound); else it is thrown out
-    if (id === 'honeycomb') {
-      const name = b.name(target), to = 'waxed_' + name;
-      if (name.startsWith('waxed_') || !b.has(to)) return null;
-      g.sim.setBlock(tx, ty, tz, b.withPropertiesOf(b.id(to), target), 3);
-      g.signs.waxParticles(tx, ty, tz); g.sounds.play('item.honeycomb.wax_on', 1, 1, [tx + 0.5, ty + 0.5, tz + 0.5]);
-      stack.count--; return 1;
-    }
-    // SpawnEggItemBehavior
-    const egg = g.itemUse.eggType(stack);
-    if (egg) { if (g.mobs.spawnFromEgg(egg, tx, ty, tz, dir !== UP, false)) { stack.count--; g.vibes.atBlock('entity_place', x, y, z); } return 1; }
-    // EquipmentDispenseItemBehavior: armour and shields go onto the player standing in front, if that slot is free
-    const eq = g.itemData.get(id, 'equippable');
-    // SulfurCubeBlockDispenseItemBehavior (DispenserBlock.getDefaultDispenseMethod): a swallowable block without a behaviour of
-    // its own goes into a sulfur cube in front, or is thrown out
-    if (!eq && id !== 'glowstone' && id !== 'carved_pumpkin' && sv.items.inTag(id, 'sulfur_cube_swallowable')) return this.feedCube(stack, tx, ty, tz) ? 1 : null;
-    const equip = (): boolean => {
-      if (!eq || eq.dispensable === false) return false;
-      if (EQUIPMENT[eq.slot] !== undefined && g.mode === 'play' && !sv.dead && !sv.spectator && hit(g.player.box()) && !sv.inv.items[EQUIPMENT[eq.slot]]) {
-        sv.inv.items[EQUIPMENT[eq.slot]] = sv.items.copy(stack, 1); stack.count--;
-        if (eq.equip_sound) g.sounds.play(String(eq.equip_sound).replace('minecraft:', ''), 1, 1, [g.player.x, g.player.y, g.player.z]);
-        return true;
-      }
-      for (const m of g.mobs.list) if (!m.removed && m.alive && hit(m.box()) && this.equipMob(m, stack, eq)) return true;
-      return false;
-    };
-    // the wither skeleton skull's behaviour: in front of a wither's T of soul sand it is set in place (turned the way the
-    // dispenser faces) and may finish the wither; else it is put on, or nothing happens
-    if (id === 'wither_skeleton_skull') {
-      if (g.info.flags[target] & F.AIR && ty >= g.world.minY + 2 && g.mobs.witherBase(tx, ty, tz)) {
-        const seg = dir === 2 ? 8 : dir === 3 ? 0 : dir === 4 ? 4 : dir === 5 ? 12 : 12;
-        g.sim.setBlock(tx, ty, tz, b.id('wither_skeleton_skull', { rotation: String(seg) }), 3);
-        g.vibes.atBlock('block_place', tx, ty, tz);
-        g.mobs.witherSkullPlaced(tx, ty, tz); stack.count--; return 1;
-      }
-      return eq && equip() ? 1 : 0;
-    }
-    // the carved pumpkin's behaviour: on the body of a golem in front it is set in place and the golem comes alive; else it is
-    // put on, or nothing happens
-    if (id === 'carved_pumpkin') {
-      if (g.info.flags[target] & F.AIR && g.mobs.pumpkinPlaced(tx, ty, tz, false)) {
-        g.sim.setBlock(tx, ty, tz, b.id('carved_pumpkin'), 3); g.vibes.atBlock('block_place', tx, ty, tz);
-        stack.count--; return 1;
-      }
-      return eq && equip() ? 1 : 0;
-    }
-    if (eq && eq.dispensable !== false) return equip() ? 1 : null;
-    return null;
   }
   /**
    * EquipmentDispenseItemBehavior.dispenseEquipment on a mob in front: LivingEntity.canEquipWithDispenser (the item may go

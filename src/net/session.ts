@@ -13,7 +13,9 @@ import type { ServerWaypoint } from '../game/waypoints';
 import { BOOK_TYPES, type BookType, type RecipeDisplay, type RemoteBook } from '../game/recipebook';
 import { Reader } from './buf';
 import { readTag } from './nbt';
-import { readComponent, readTags, textOf, answerCookie, storeCookie, configure, readServerLinks, clientInfoOf, writeClientInfo, type Configured, type Cookies, type ClientInfo, type LoginHooks } from './proto';
+import { sinT, cosT } from '../gen/num';
+import { readComponent, readTags, textOf, answerCookie, storeCookie, configure, readServerLinks, clientInfoOf, writeClientInfo, readTransfer, type Configured, type Cookies, type ClientInfo, type LoginHooks } from './proto';
+import type { ServerAddress } from './address';
 import { renderText } from '../game/cmd/text';
 import { decorateChat } from '../game/chattypes';
 import { blockArray } from '../shared/shared';
@@ -158,7 +160,7 @@ export class RemoteSession {
   /** the cookies servers stored (for this server and any it transfers the player to) */
   cookies: Cookies = new Map();
   /** where the server sent the player (ClientboundTransferPacket), set as the session ends for it */
-  transfer: { host: string; port: number } | null = null;
+  transfer: ServerAddress | null = null;
   /** ClientWaypointManager: the waypoints the server tracks for the player (the locator bar), by their ids */
   readonly waypoints = new Map<string, ServerWaypoint>();
   /** TransientBlock: blocks drawn for a while where they landed, with the chunk's revision that has them */
@@ -287,7 +289,8 @@ export class RemoteSession {
         return;
       }
       case 'change_difficulty': r.u8(); r.bool(); return;
-      case 'set_default_spawn_position': { r.id(); const [x, y, z] = r.pos(); g.worldSpawn = [x, y, z]; return; }
+      // (LevelData.RespawnData: the dimension and position, then the yaw and pitch one faces there)
+      case 'set_default_spawn_position': { r.id(); const [x, y, z] = r.pos(); r.f32(); r.f32(); g.worldSpawn = [x, y, z]; return; }
       // (ClientboundServerDataPacket: the server's message of the day and its icon, which the server list shows when it pings)
       case 'server_data': this.motd = readComponent(r); r.opt(() => r.byteArray()); return;
       case 'tab_list': this.tabHeader = readComponent(r); this.tabFooter = readComponent(r); return;
@@ -307,6 +310,7 @@ export class RemoteSession {
       case 'entity_position_sync': this.ents.sync(r); return;
       case 'rotate_head': this.ents.head(r); return;
       case 'set_entity_motion': this.ents.motion(r); return;
+      case 'add_entity_motion': this.ents.motion(r, true); return;
       case 'set_entity_data': this.ents.setData(r); return;
       case 'set_equipment': this.ents.equipment(r); return;
       case 'animate': this.ents.animate(r); return;
@@ -508,7 +512,8 @@ export class RemoteSession {
       }
       case 'cookie_request': answerCookie(this, this.cookies, r.id()); return;
       case 'store_cookie': { const key = r.id(); storeCookie(this.cookies, key, r.byteArray()); return; }
-      case 'custom_payload': r.rest(); return;
+      // (BrandPayload: the server's name for itself; the rest are for mods)
+      case 'custom_payload': { if (r.id() === 'minecraft:brand') this.cfg.serverBrand = r.str(); else r.rest(); return; }
       case 'block_changed_ack': this.ack(r.varInt()); return;
       case 'pong_response': r.i64(); return;
       case 'delete_chat': { const id = r.varInt() - 1; if (id < 0) r.bytes(256); return; }
@@ -530,8 +535,7 @@ export class RemoteSession {
       }
       case 'transfer': {
         // (ClientCommonPacketListenerImpl.handleTransfer: the connection ends, and the game connects to the address with the cookies)
-        const host = r.str(), port = r.varInt();
-        this.transfer = { host, port }; this.end(g.uiAssets.tr('disconnect.transfer')); return;
+        this.transfer = readTransfer(r); this.end(g.uiAssets.tr('disconnect.transfer')); return;
       }
       default: return false;
     }
@@ -563,10 +567,10 @@ export class RemoteSession {
     g.chat(decorateChat(g, type, this.text(sender), unsigned !== null ? this.text(unsigned) : content, target ? this.text(target) : ''), 'server');
   }
 
-  /** CommonPlayerSpawnInfo: the dimension and the game mode */
+  /** CommonPlayerSpawnInfo: the dimension and the game mode (26.4: no seed and no debug flag) */
   private spawnInfo(r: Reader) {
-    const dt = r.varInt(), dim = r.id(); r.i64();
-    const mode = r.varInt(), prev = r.varInt(); void prev; r.bool(); r.bool();
+    const dt = r.varInt(), dim = r.id();
+    const mode = r.varInt(), prev = r.varInt(); void prev; r.bool();
     if (r.bool()) { r.id(); r.pos(); }
     r.varInt(); this.seaLevel = r.varInt();
     return { dimType: this.dimTypes[dt] ?? 'overworld', dim: dim.includes(':') ? dim : 'minecraft:' + dim, mode: GAME_MODES[mode] ?? 'survival' };
@@ -618,45 +622,52 @@ export class RemoteSession {
     // heightmaps (the game works its own out)
     const nh = r.varInt(); for (let i = 0; i < nh; i++) { r.varInt(); const n = r.varInt(); r.bytes(n * 8); }
     const data = new Reader(r.byteArray());
-    const blocks = blockArray(VOL), biomes = new Uint8Array(16 * 96);
-    const sections = this.height >> 4, first = (this.minY - MIN_Y) >> 4;
-    const pal = new Int32Array(256), cell = new Int32Array(64);
+    const blocks = blockArray(VOL), sections = this.height >> 4, first = (this.minY - MIN_Y) >> 4, pal = new Int32Array(256);
+    const own = new Uint8Array(VOL);
     for (let s = 0; s < sections; s++) {
       data.i16(); data.i16();
       const sy = first + s, inRange = sy >= 0 && sy < 24;
       // block states: 4096 entries, 4 bits per axis
-      readPaletted(data, 4096, 15, pal, (i, v) => { if (inRange && v) blocks[sy * 4096 + i] = v; });
-      // biomes: 64 entries, 2 bits per axis (x, z, y in quarts); the game keeps 96 quarts a column
-      readPaletted(data, 64, 0, pal, (i, v) => { cell[i] = v; });
-      if (inRange) for (let i = 0; i < 64; i++) {
-        const qx = i & 3, qz = (i >> 2) & 3, qy = i >> 4;
-        biomes[sy * 4 + qy + (qx + qz * 4) * 96] = this.biomeMap[cell[i]] ?? 0;
-      }
+      readPaletted(data, 4096, 'blocks', pal, (i, v) => { if (inRange && v) blocks[sy * 4096 + i] = v; });
+      // biomes (26.4): a biome for each block, 4096 entries too
+      readPaletted(data, 4096, 'biomes', pal, (i, v) => { if (inRange) own[sy * 4096 + i] = this.biomeMap[v] ?? 0; });
     }
-    // (outside the dimension's height the game's arrays keep air and the bottom section's biomes)
-    if (first > 0) for (let col = 0; col < 16; col++) for (let qy = 0; qy < first * 4; qy++) biomes[qy + col * 96] = biomes[first * 4 + col * 96];
+    const [biomes, blockBiomes] = this.chunkBiomes(own, first, sections);
     // the block entities (BlockEntityInfo: x and z packed in a byte, y, the type, the update tag)
     const bes = r.list(() => { const xz = r.u8(), y = r.i16(); r.varInt(); return { x: cx * 16 + (xz >> 4), y, z: cz * 16 + (xz & 15), tag: readTag(r) }; });
     this.skipLight(r);
-    g.world.putRemote(cx, cz, blocks, biomes);
+    g.world.putRemote(cx, cz, blocks, biomes, blockBiomes);
     for (const be of bes) this.blockEntity(be.x, be.y, be.z, be.tag);
   }
   /** ClientboundChunksBiomesPacket: the biomes of loaded chunks anew (/fillbiome), every section's biome container */
   private onChunksBiomes(r: Reader) {
-    const g = this.g, n = r.varInt(), cell = new Int32Array(64), pal = new Int32Array(256);
+    const g = this.g, n = r.varInt(), pal = new Int32Array(256);
     for (let k = 0; k < n; k++) {
       const v = r.i64(), cx = Number(BigInt.asIntN(32, v)), cz = Number(BigInt.asIntN(32, v >> 32n)), data = new Reader(r.byteArray());
       const c = g.world.get(cx, cz); if (!c?.biomes) continue;
-      const biomes = c.biomes.slice(), sections = this.height >> 4, first = (this.minY - MIN_Y) >> 4;
+      const sections = this.height >> 4, first = (this.minY - MIN_Y) >> 4, own = new Uint8Array(VOL);
       for (let s = 0; s < sections; s++) {
-        readPaletted(data, 64, 0, pal, (i, b) => { cell[i] = b; });
-        const sy = first + s; if (sy < 0 || sy >= 24) continue;
-        for (let i = 0; i < 64; i++) { const qx = i & 3, qz = (i >> 2) & 3, qy = i >> 4; biomes[sy * 4 + qy + (qx + qz * 4) * 96] = this.biomeMap[cell[i]] ?? 0; }
+        const sy = first + s, inRange = sy >= 0 && sy < 24;
+        readPaletted(data, 4096, 'biomes', pal, (i, b) => { if (inRange) own[sy * 4096 + i] = this.biomeMap[b] ?? 0; });
       }
-      if (first > 0) for (let col = 0; col < 16; col++) for (let qy = 0; qy < first * 4; qy++) biomes[qy + col * 96] = biomes[first * 4 + col * 96];
-      g.world.replaceBiomes(cx, cz, biomes);
+      const [biomes, blockBiomes] = this.chunkBiomes(own, first, sections);
+      g.world.replaceBiomes(cx, cz, biomes, blockBiomes);
     }
   }
+  /**
+   * a chunk's biomes as the game keeps them: each block's (ChunkAccess.getBiome: above and below the dimension, those of its
+   * top and bottom layer), and its quart cells' (what the port still reads by quarts: the block in the middle of each)
+   */
+  private chunkBiomes(own: Uint8Array, first: number, sections: number): [Uint8Array, Uint8Array] {
+    const lo = Math.max(first, 0) * 16, hi = Math.min(first + sections, 24) * 16 - 1;
+    if (lo > 0) for (let ly = 0; ly < lo; ly++) own.copyWithin(ly << 8, lo << 8, (lo + 1) << 8);
+    if (hi < 383) for (let ly = hi + 1; ly < 384; ly++) own.copyWithin(ly << 8, hi << 8, (hi + 1) << 8);
+    const biomes = new Uint8Array(16 * 96);
+    for (let qy = 0; qy < 96; qy++) for (let qz = 0; qz < 4; qz++) for (let qx = 0; qx < 4; qx++)
+      biomes[qy + (qx + qz * 4) * 96] = own[((qy * 4 + 2) << 8) | ((qz * 4 + 2) << 4) | (qx * 4 + 2)];
+    return [biomes, own];
+  }
+
   /** ClientboundOpenSignEditorPacket: the sign's editor; what was typed goes back as ServerboundSignUpdatePacket when it closes */
   private openSign(x: number, y: number, z: number, front: boolean) {
     const g = this.g, be = g.survival.blockEntities.ensureRaw(x, y, z); if (!be) return;
@@ -698,19 +709,34 @@ export class RemoteSession {
     this.pistons.replaced(x, y, z, s);
     g.world.setState(x, y, z, s);
   }
-  /** ClientboundPlayerPositionPacket: the position, motion and rotation (some relative), then the answer */
+  /**
+   * ClientboundPlayerPositionPacket (ClientPacketListener.handleMovePlayer): the position, motion and rotation, some relative
+   * (Relative: x y z, the turns, the motion's parts, and ROTATE_DELTA turning the motion along), taken unless the player
+   * rides something; then the answer with where the player is
+   */
   private onPosition(r: Reader) {
     const g = this.g, p = g.player, id = r.varInt();
     const [x, y, z] = r.vec3(), [dx, dy, dz] = r.vec3(), yaw = r.f32(), pitch = r.f32(), rel = r.i32();
-    const R = (bit: number) => (rel & (1 << bit)) !== 0;
-    const nx = R(0) ? p.x + x : x, ny = R(1) ? p.y + y : y, nz = R(2) ? p.z + z : z;
-    const nyaw = R(3) ? p.yaw + yaw : yaw, npitch = R(4) ? p.pitch + pitch : pitch;
-    p.setPos(nx, ny, nz); p.ox = nx; p.oy = ny; p.oz = nz;
-    p.vx = R(5) ? p.vx + dx : dx; p.vy = R(6) ? p.vy + dy : dy; p.vz = R(7) ? p.vz + dz : dz;
-    p.yaw = nyaw; p.pitch = Math.max(-90, Math.min(90, npitch));
-    this.send('accept_teleportation', (w) => w.varInt(id));
-    this.send('move_player_pos_rot', (w) => { w.f64(p.x); w.f64(p.y); w.f64(p.z); w.f32(p.yaw); w.f32(p.pitch); w.u8(0); });
-    Object.assign(this.last, { x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch, onGround: false, collision: false });
+    const R = (bit: number) => (rel & (1 << bit)) !== 0, f = Math.fround;
+    if (!this.ride.vehicle) {
+      // (PositionMoveRotation.calculateAbsolute, then the old position the same way from where it was, without motion)
+      const nyaw = f((R(3) ? p.yaw : 0) + yaw), npitch = Math.min(Math.max(f((R(4) ? p.pitch : 0) + pitch), -90), 90);
+      let mx = p.vx, my = p.vy, mz = p.vz;
+      if (R(8)) {
+        // (Vec3.xRot then yRot by what the turn changed)
+        const ax = f(f(p.pitch - npitch) * Math.PI / 180), ay = f(f(p.yaw - nyaw) * Math.PI / 180);
+        let c = cosT(ax), s = sinT(ax); const y1 = my * c + mz * s, z1 = mz * c - my * s; my = y1; mz = z1;
+        c = cosT(ay); s = sinT(ay); const x2 = mx * c + mz * s, z2 = mz * c - mx * s; mx = x2; mz = z2;
+      }
+      p.setPos((R(0) ? p.x : 0) + x, (R(1) ? p.y : 0) + y, (R(2) ? p.z : 0) + z);
+      p.ox = (R(0) ? p.ox : 0) + x; p.oy = (R(1) ? p.oy : 0) + y; p.oz = (R(2) ? p.oz : 0) + z;
+      p.vx = R(5) ? mx + dx : dx; p.vy = R(6) ? my + dy : dy; p.vz = R(7) ? mz + dz : dz;
+      p.yaw = nyaw; p.pitch = npitch;
+    }
+    this.send('accept_teleportation', (w) => { w.varInt(id); w.f64(p.x); w.f64(p.y); w.f64(p.z); w.f32(p.yaw); w.f32(p.pitch); });
+    // (BlockStatePredictionHandler.onTeleport, and the block being broken is let go)
+    this.lastTeleportSeq = this.seq;
+    g.survival.stopDestroy();
     if (!this.positioned) { this.positioned = true; g.spawned = true; }
   }
   /** ClientboundSetTimePacket: the game time, and the clocks (the overworld's is the time of day) */
@@ -801,6 +827,7 @@ export class RemoteSession {
   /** once a client tick (LocalPlayer.tick and Minecraft.tick's end) */
   tick() {
     if (!this.live || this.ended !== null) return;
+    this.conn.tick();
     const g = this.g, p = g.player;
     this.ents.tick();
     if (this.positioned && !this.loadedSent && g.ready) { this.loadedSent = true; this.send('player_loaded'); }
@@ -856,6 +883,8 @@ export class RemoteSession {
   disconnect() { this.end('Disconnected'); }
   /** BlockStatePredictionHandler.currentSequence: each predicted action's number, which the server acknowledges */
   private seq = 0;
+  /** BlockStatePredictionHandler.onTeleport: the sequence a teleport came at (predictions to it put no one back) */
+  private lastTeleportSeq = -1;
   /**
    * ServerboundPlayerActionPacket for digging: START 0 and STOP 3 with the next sequence (a prediction), ABORT 2 and
    * CHANGE_DESTROY_DIRECTION 1 without one
@@ -893,7 +922,9 @@ export class RemoteSession {
       this.predicted.delete(k);
       if (g.world.getState(v.x, v.y, v.z) === v.state) continue;
       this.setBlock(v.x, v.y, v.z, v.state, false);
-      // (Player.isColliding: a block put back where the player now stands sends the player back to where it stood then)
+      // (Player.isColliding: a block put back where the player now stands sends the player back to where it stood then,
+      // unless the player was teleported since)
+      if (this.lastTeleportSeq >= seq) continue;
       const b = p.box(), sh = g.info.shapes[g.info.collision[v.state]] ?? [];
       let hit = false;
       for (let i = 0; i < sh.length && !hit; i += 6) hit = b[0] < v.x + sh[i + 3] && b[3] > v.x + sh[i] && b[1] < v.y + sh[i + 4] && b[4] > v.y + sh[i + 1] && b[2] < v.z + sh[i + 5] && b[5] > v.z + sh[i + 2];
@@ -939,15 +970,15 @@ export class RemoteSession {
  * PalettedContainer.read: the bits per entry, the palette (one value; a list; none for the global palette), then the
  * packed longs (as many as the storage needs: values do not span longs). `globalBits` is the global palette's width.
  */
-export function readPaletted(r: Reader, entries: number, globalBits: number, pal: Int32Array, put: (i: number, v: number) => void) {
+export function readPaletted(r: Reader, entries: number, kind: 'blocks' | 'biomes' | 'noise_biomes', pal: Int32Array, put: (i: number, v: number) => void) {
   const bits = r.u8();
   if (bits === 0) { const v = r.varInt(); for (let i = 0; i < entries; i++) put(i, v); return; }
-  // (blocks: 1 to 4 bits are kept as 4; up to 8 a palette; more: the global ids, as many bits as the registry needs)
-  const isBlocks = entries === 4096;
+  // (Strategy: blocks keep 1 to 4 bits as 4 and have a palette up to 8; 26.4's biomes of each block a palette up to 8 as
+  // they come; the noise biomes up to 3; more: the global ids, as many bits as were given)
   let width = bits, global = false;
-  if (isBlocks) { if (bits <= 4) width = 4; else if (bits > 8) global = true; }
+  if (kind === 'blocks') { if (bits <= 4) width = 4; else if (bits > 8) global = true; }
+  else if (kind === 'biomes') { if (bits > 8) global = true; }
   else if (bits > 3) global = true;
-  void globalBits;
   if (!global) { const n = r.varInt(); if (n > pal.length) throw new Error('palette too big'); for (let i = 0; i < n; i++) pal[i] = r.varInt(); }
   const per = Math.floor(64 / width), longs = Math.ceil(entries / per), mask = (1n << BigInt(width)) - 1n;
   let i = 0;

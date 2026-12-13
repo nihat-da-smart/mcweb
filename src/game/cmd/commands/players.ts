@@ -98,28 +98,53 @@ command('clear targets', (c) => clear(c, getPlayers(c.get<Selector>('targets'), 
 command('clear targets item', (c) => clear(c, getPlayers(c.get<Selector>('targets'), c.src), c.get<ItemPred>('item'), -1));
 command('clear targets item maxCount', (c) => clear(c, getPlayers(c.get<Selector>('targets'), c.src), c.get<ItemPred>('item'), c.get<number>('maxCount')));
 
-// ---------------- EffectCommands
+// ---------------- EffectCommands (26.4: an effect or a tag of them, the messages counting the effects)
 const INSTANT = new Set(['instant_health', 'instant_damage', 'saturation']);
+/** EffectCommands.iterableResult: the one effect, or the effects of the tag (a pack's: the game has none) */
+function effectsArg(c: Cmd): string[] {
+  const a = c.get<{ tag: boolean; id: string }>('effect');
+  if (!a.tag) return [short(a.id)];
+  const tags = (c.g.survival.gameData as { mobEffectTags?: Record<string, string[]> }).mobEffectTags ?? {};
+  return (tags[a.id] ?? tags[short(a.id)] ?? []).map(short);
+}
+/** EffectCommands.computeDurationInTicks */
+const effectTicks = (id: string, seconds: number | null) => (seconds !== null ? (INSTANT.has(id) ? seconds : seconds === -1 ? -1 : seconds * 20) : INSTANT.has(id) ? 1 : 600);
 function giveEffect(c: Cmd, seconds: number | null) {
-  const ents = getEntities(c.get<Selector>('targets'), c.src), id = short(c.get<string>('effect')), amp = c.opt('amplifier', 0), hide = c.opt('hideParticles', false);
-  const dur = seconds !== null ? (INSTANT.has(id) ? seconds : seconds === -1 ? -1 : seconds * 20) : INSTANT.has(id) ? 1 : 600;
+  const ents = getEntities(c.get<Selector>('targets'), c.src), effects = effectsArg(c), amp = c.opt('amplifier', 0), hide = c.opt('hideParticles', false);
+  if (!effects.length) throw c.fail('commands.effect.no_effects');
   const t = new Tracker<Ent>();
-  for (const e of ents) { const h = effectsOf(c, e); if (h) t.track(e, h.add({ id, dur, amp, particles: !hide }, c.src.entity?.ref)); }
-  const name = c.tr('effect.minecraft.' + id), secs = Math.trunc(dur / 20);
-  return t.send(c, true, (e) => c.tr('commands.effect.give.success.single', name, e.display(), secs), (n) => c.tr('commands.effect.give.success.multiple', name, n, secs), () => c.fail('commands.effect.give.failed'));
+  for (const e of ents) {
+    // (every target counts: one that is not alive with none applied)
+    const h = effectsOf(c, e); let added = 0;
+    if (h) for (const id of effects) if (h.add({ id, dur: effectTicks(id, seconds), amp, particles: !hide }, c.src.entity?.ref)) added++;
+    t.track(e, added);
+  }
+  if (t.total === 0) throw t.dispatch(true, (e) => new CmdError(c.tr('commands.effect.give.failed.single', effects.length, e.display())), (n) => new CmdError(c.tr('commands.effect.give.failed.multiple', effects.length, n)));
+  return t.send(c, true, (e, total) => c.tr('commands.effect.give.success.single', total, e.display()), (n, total) => c.tr('commands.effect.give.success.multiple', total, n));
 }
 command(['effect give targets effect'], (c) => giveEffect(c, null));
 command(['effect give targets effect seconds', 'effect give targets effect seconds amplifier', 'effect give targets effect seconds amplifier hideParticles'], (c) => giveEffect(c, c.get<number>('seconds')));
 command(['effect give targets effect infinite', 'effect give targets effect infinite amplifier', 'effect give targets effect infinite amplifier hideParticles'], (c) => giveEffect(c, -1));
-function clearEffects(c: Cmd, ents: Ent[], id: string | null) {
+function clearEffects(c: Cmd, ents: Ent[]) {
   const t = new Tracker<Ent>();
-  for (const e of ents) { const h = effectsOf(c, e); if (!h) continue; if (id) t.track(e, h.has(id) ? (h.remove(id), true) : false); else { const had = h.list.size > 0; h.clear(); t.track(e, had); } }
-  if (id) { const name = c.tr('effect.minecraft.' + id); return t.send(c, true, (e) => c.tr('commands.effect.clear.specific.success.single', name, e.display()), (n) => c.tr('commands.effect.clear.specific.success.multiple', name, n), () => c.fail('commands.effect.clear.specific.failed')); }
+  for (const e of ents) { const h = effectsOf(c, e); let had = false; if (h) { had = h.list.size > 0; h.clear(); } t.track(e, had); }
   return t.send(c, true, (e) => c.tr('commands.effect.clear.everything.success.single', e.display()), (n) => c.tr('commands.effect.clear.everything.success.multiple', n), () => c.fail('commands.effect.clear.everything.failed'));
 }
-command('effect clear', (c) => clearEffects(c, [needEntity(c)], null));
-command('effect clear targets', (c) => clearEffects(c, getEntities(c.get<Selector>('targets'), c.src), null));
-command('effect clear targets effect', (c) => clearEffects(c, getEntities(c.get<Selector>('targets'), c.src), short(c.get<string>('effect'))));
+function clearEffect(c: Cmd, ents: Ent[]) {
+  const effects = effectsArg(c);
+  if (!effects.length) throw c.fail('commands.effect.no_effects');
+  const t = new Tracker<Ent>();
+  for (const e of ents) {
+    const h = effectsOf(c, e); let removed = 0;
+    if (h) for (const id of effects) if (h.has(id)) { h.remove(id); removed++; }
+    t.track(e, removed);
+  }
+  if (t.total === 0) throw t.dispatch(true, (e) => new CmdError(c.tr('commands.effect.clear.specific.failed.single', e.display())), (n) => new CmdError(c.tr('commands.effect.clear.specific.failed.multiple', n)));
+  return t.send(c, true, (e, total) => c.tr('commands.effect.clear.specific.success.single', total, e.display()), (n, total) => c.tr('commands.effect.clear.specific.success.multiple', total, n));
+}
+command('effect clear', (c) => clearEffects(c, [needEntity(c)]));
+command('effect clear targets', (c) => clearEffects(c, getEntities(c.get<Selector>('targets'), c.src)));
+command('effect clear targets effect', (c) => clearEffect(c, getEntities(c.get<Selector>('targets'), c.src)));
 void EFFECTS;
 
 // ---------------- EnchantCommand: the item in each one's main hand (a lone target that cannot take it is an error)
@@ -275,6 +300,8 @@ const f6 = (v: number) => v.toFixed(6);
 function lookAt(e: Ent, eyes: boolean, p: Vec3) {
   const fy = e.y + (eyes ? e.eyeHeight : 0), xd = p[0] - e.x, yd = p[1] - fy, zd = p[2] - e.z, sd = Math.sqrt(xd * xd + zd * zd), D = 180 / Math.PI;
   e.teleport(e.x, e.y, e.z, wrapDegrees(Math.fround(Math.atan2(zd, xd) * D) - 90), wrapDegrees(Math.fround(-(Math.atan2(yd, sd) * D))));
+  // (LookAt.perform, 26.4: a mob keeps its look control off for the tick)
+  if ('def' in e.ref) (e.ref as Mob).disableLookControlThisTick?.();
 }
 function performTeleport(c: Cmd, e: Ent, p: Vec3, yaw: number, pitch: number) {
   if (p[1] < -2.0e7 || p[1] >= 2.0e7 || Math.abs(p[0]) >= 3.0e7 || Math.abs(p[2]) >= 3.0e7) throw c.fail('commands.teleport.invalidPosition');

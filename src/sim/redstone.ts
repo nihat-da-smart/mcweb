@@ -5,6 +5,7 @@ import { EV_MENU, EV_BELL, EV_SPARKLE, type Sim, type Behaviour, type SignalFn, 
 import { cosT } from '../gen/num';
 import { F } from '../shared/stateinfo';
 import { orientation, LEFT as O_LEFT } from './orientation';
+import { inPlaylistMode } from '../gen/feat/shape';
 
 const DOWN = 0, UP = 1;
 const DX = [0, 0, 0, 0, -1, 1], DY = [-1, 1, 0, 0, 0, 0], DZ = [0, 0, -1, 1, 0, 0], OPP = [1, 0, 3, 2, 5, 4];
@@ -654,6 +655,11 @@ export class Redstone {
       JukeboxBlock: {
         signal: (_s, x, y, z) => (sim.jukeboxSignal ? sim.jukeboxSignal(x, y, z, false) : 0),
         analog: (_s, x, y, z) => (sim.jukeboxSignal ? sim.jukeboxSignal(x, y, z, true) : 0), onRemove: outputGone,
+        // JukeboxBlock.neighborChanged (26.4): playlist mode follows the chest over it
+        neighbor: (s, x, y, z) => {
+          const on = inPlaylistMode(sim.blocks, sim.info, (n) => sim.rules.tag(n), (a, b2, c) => sim.get(a, b2, c), x, y, z);
+          if ((sim.blocks.get(s, 'playlist_mode') === 'true') !== on) sim.setBlock(x, y, z, sim.blocks.with(s, 'playlist_mode', on ? 'true' : 'false'), 2);
+        },
       },
       DispenserBlock: {
         use: menu, analog: containerSignal, onRemove: outputGone,

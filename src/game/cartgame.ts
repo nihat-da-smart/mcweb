@@ -24,7 +24,7 @@ export class CartGame {
   constructor(private g: Game) {
     const sv = g.survival;
     this.carts = new Carts({
-      blocks: g.blocks, info: g.info, level: g.world, rails: g.sim.rails, fluids: g.player,
+      blocks: g.blocks, info: g.info, level: g.world, rails: g.sim.rails, fluids: g.player, fastLava: () => g.sim.fastLava,
       peers: () => this.peers(),
       touch: (b) => g.touchBox(b),
       random: Math.random,
@@ -177,10 +177,12 @@ export class CartGame {
   private destroyed(c: Cart, drop: boolean) {
     const sv = this.g.survival;
     this.unpack(c);
-    // (the game rule entity_drops keeps the cart from dropping; what it carried spills anyway, as the removal drops it)
+    // (the game rule entity_drops keeps the cart from dropping, and, 26.4: what it carried too, ContainerEntity.chestVehicleRemoved;
+    // a player's own blow that destroys one with a container angers the piglins about whatever the rule)
     // (getDropItem: a command block or spawner cart leaves a plain minecart)
     if (drop && this.g.rules.entityDrops) sv.entities.spawn(c.x, c.y, c.z, { id: c.type === 'command_block_minecart' || c.type === 'spawner_minecart' ? 'minecart' : c.type, count: 1 });
-    if (c.items) for (const st of c.items) if (st) sv.entities.spawn(c.x, c.y + 0.3, c.z, st, (Math.random() - 0.5) * 0.2, 0.2, (Math.random() - 0.5) * 0.2);
+    if (c.items && drop && c.byPlayer) this.g.mobs.angerPiglins(true);
+    if (c.items && this.g.rules.entityDrops) for (const st of c.items) if (st) sv.entities.spawn(c.x, c.y + 0.3, c.z, st, (Math.random() - 0.5) * 0.2, 0.2, (Math.random() - 0.5) * 0.2);
     if (c.items) c.items.fill(null);
   }
   /**
@@ -246,7 +248,7 @@ export class CartGame {
     if (!(dmg > 0)) return;
     const full = scale > 0.9, crit = full && p.fallDistance > 0 && !p.onGround && !p.inWater && !p.sprinting && !p.flying;
     if (crit) dmg *= 1.5;
-    this.carts.hurt(c, dmg, sv.creative, false, g.mobs.player);
+    this.carts.hurt(c, dmg, sv.creative, false, g.mobs.player, true);
     g.sounds.play(crit ? 'entity.player.attack.crit' : full ? 'entity.player.attack.strong' : 'entity.player.attack.weak', 1, 1, [p.x, p.y, p.z]);
   }
   /** Entity.interact of each kind of cart; true when the click was used */

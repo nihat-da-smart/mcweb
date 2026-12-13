@@ -6,22 +6,35 @@ import { PT } from './path';
 import { F } from '../../shared/stateinfo';
 import { PanicGoal, BreedGoal, TemptGoal, FollowParentGoal, RandomStrollGoal, LookAtPlayerGoal, RandomLookAroundGoal, MoveToBlockGoal, LookAtMobGoal } from './goals';
 import type { ItemStack } from '../items';
+import { sinT } from '../../gen/num';
 
 const f = Math.fround;
 
-/** ItemBasedSteering: a boost from the stick lasts 140 to 980 ticks, rising and falling like half a sine wave */
+/**
+ * ItemBasedSteering (26.4): a boost from the stick lasts 140 to 700 ticks, rising and falling like half a sine wave (Mth.sin);
+ * it is kept with the mob's data and saved with it (item_based_steering: boosting, boost_time, boost_time_total)
+ */
 export class Steering {
-  boosting = false; time = 0; total = 0;
-  boost(rnd: () => number): boolean { if (this.boosting) return false; this.boosting = true; this.time = 0; this.total = Math.floor(rnd() * 841) + 140; return true; }
-  tick() { if (this.boosting && this.time++ > this.total) this.boosting = false; }
-  factor(): number { return this.boosting ? f(1 + f(1.15) * Math.sin((this.time / this.total) * Math.PI)) : 1; }
+  constructor(private data: () => Record<string, any>) {}
+  private get st(): { boosting: boolean; boost_time: number; boost_time_total: number } {
+    const d = this.data(); let s = d.item_based_steering;
+    if (!s || typeof s !== 'object') s = d.item_based_steering = { boosting: false, boost_time: 0, boost_time_total: 0 };
+    return s;
+  }
+  get boosting(): boolean { return !!this.st.boosting; }
+  boost(nextInt: (n: number) => number): boolean {
+    const s = this.st; if (s.boosting) return false;
+    s.boosting = true; s.boost_time = 0; s.boost_time_total = nextInt(561) + 140; return true;
+  }
+  tick() { const s = this.st; if (s.boosting && s.boost_time++ > s.boost_time_total) { s.boosting = false; s.boost_time_total = 0; } }
+  factor(): number { const s = this.st; return s.boosting ? f(1 + f(f(1.15) * sinT(f(f(s.boost_time / s.boost_time_total) * f(Math.PI))))) : 1; }
 }
 
 /** a mob a player rides on a saddle and steers with what it loves on a stick */
 export abstract class SteerableMob extends Mob {
   /** a player sits on it (Entity.isVehicle) */
   ridden = false;
-  readonly steering = new Steering();
+  readonly steering = new Steering(() => this.data);
   /** the stick that steers it */
   abstract get stick(): string;
   /** the share of its speed a rider gets (getRiddenSpeed) */
@@ -32,7 +45,7 @@ export abstract class SteerableMob extends Mob {
   get saddled(): boolean { return !!this.data.saddle; }
   /** getControllingPassenger: the player on its saddle holding the stick in either hand */
   get controlled(): boolean { const p = this.world.player; return this.ridden && this.saddled && (p.held === this.stick || p.offhand === this.stick); }
-  boost(): boolean { return this.steering.boost(() => this.rnd.float()); }
+  boost(): boolean { return this.steering.boost((n) => this.rnd.int(n)); }
   /** Entity.getPassengerRidingPosition: the seat */
   seat(): [number, number, number] { return [0, this.seatHeight(), 0]; }
   /** Mob.canUseSlot(SADDLE): a grown one that lives */

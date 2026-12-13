@@ -14,6 +14,17 @@ export const EFFECTS: Record<string, { color: number; cat: number }> = {
   conduit_power: { color: 1950417, cat: 1 }, dolphins_grace: { color: 8954814, cat: 1 }, bad_omen: { color: 745784, cat: 0 }, hero_of_the_village: { color: 4521796, cat: 1 },
   darkness: { color: 2696993, cat: -1 }, trial_omen: { color: 1484454, cat: 0 }, raid_omen: { color: 14565464, cat: 0 }, wind_charged: { color: 12438015, cat: -1 },
   weaving: { color: 7891290, cat: -1 }, oozing: { color: 10092451, cat: -1 }, infested: { color: 9214860, cat: -1 }, breath_of_the_nautilus: { color: 65518, cat: 1 },
+  freezing: { color: 10415854, cat: -1 },
+};
+/**
+ * MobEffect.particleFactory: the effects with a particle of their own; the rest swirl in their colour (entity_effect)
+ */
+export const EFFECT_PARTICLES: Record<string, string> = {
+  trial_omen: 'trial_omen', raid_omen: 'raid_omen', wind_charged: 'small_gust', weaving: 'item_cobweb', oozing: 'item_slime', infested: 'infested', freezing: 'freezing',
+};
+/** MobEffect.withSoundOnAdded: the omens and the freezing effect sound when they come */
+export const EFFECT_ADDED_SOUNDS: Record<string, string> = {
+  bad_omen: 'event.mob_effect.bad_omen', raid_omen: 'event.mob_effect.raid_omen', trial_omen: 'event.mob_effect.trial_omen', freezing: 'event.mob_effect.freezing',
 };
 /** MobEffect.addAttributeModifier: the attribute an effect changes, by how much a level (AttributeTemplate.create), and how */
 export const EFFECT_MODIFIERS: Record<string, [string, number, 'add_value' | 'add_multiplied_base' | 'add_multiplied_total']> = {
@@ -47,6 +58,7 @@ export const POTIONS: Record<string, [string, [string, number, number][]]> = {
   weakness: ['weakness', [['weakness', 1800, 0]]], long_weakness: ['weakness', [['weakness', 4800, 0]]], luck: ['luck', [['luck', 6000, 0]]],
   slow_falling: ['slow_falling', [['slow_falling', 1800, 0]]], long_slow_falling: ['slow_falling', [['slow_falling', 4800, 0]]],
   wind_charged: ['wind_charged', [['wind_charged', 3600, 0]]], weaving: ['weaving', [['weaving', 3600, 0]]], oozing: ['oozing', [['oozing', 3600, 0]]], infested: ['infested', [['infested', 3600, 0]]],
+  freezing: ['freezing', [['freezing', 900, 0]]], long_freezing: ['freezing', [['freezing', 1800, 0]]],
 };
 /** PotionContents.getColor: the average of the effect colours weighted by their levels; water blue for none */
 export function potionColor(effects: [string, number, number][]): number {
@@ -71,6 +83,8 @@ export interface EffectHost {
   added?(id: string, amp: number): void;
   /** MobEffect.applyEffectTick of the effects that act on the world (the omens): false takes the effect away */
   special?(id: string, amp: number, dur: number): boolean;
+  /** Entity.freezeForTicks (FreezingMobEffect: a tick of cold every tick) */
+  freeze?(ticks: number): void;
 }
 export class EffectHolder {
   list = new Map<string, Effect>();
@@ -119,6 +133,7 @@ export class EffectHolder {
       else if (id === 'wither') { const i = 40 >> amp; if (i > 0 ? d % i === 0 : true) h.hurt('wither', 1); }
       else if (id === 'regeneration') { const i = 50 >> amp; if ((i > 0 ? d % i === 0 : true) && h.health < h.maxHealth) h.heal(1); }
       else if (id === 'hunger') h.exhaust?.(0.005 * (amp + 1));
+      else if (id === 'freezing') h.freeze?.(1);
       else if (id === 'saturation') h.feed?.(amp + 1, 1);
       // HealOrHarmMobEffect.applyEffectTick: four (or six of magic) doubled by the level, every tick
       else if (id === 'instant_health' || id === 'instant_damage') { if ((id === 'instant_health') !== h.undead) h.heal(Math.max(4 << amp, 0)); else h.hurt('magic', 6 << amp); }

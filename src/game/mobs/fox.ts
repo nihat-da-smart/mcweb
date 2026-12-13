@@ -71,6 +71,8 @@ export class Fox extends Mob {
     if (!this.alive) return;
     if (this.inWater || this.target || this.world.thundering()) this.wakeUp();
     if (this.inWater || this.sleeping) this.data.sitting = false;
+    // (face in the snow: now and then the fragments of the block it is in, with its sound unless it is silent)
+    if (this.data.faceplanted && this.rnd.float() < 0.2) { const x = Math.floor(this.x), y = Math.floor(this.y), z = Math.floor(this.z); this.world.breakEffect(x, y, z, this.world.getState(x, y, z), !!this.data.silent); }
     this.interestedAngleO = this.interestedAngle; this.interestedAngle = f(this.interestedAngle + ((this.data.interested ? 1 : 0) - this.interestedAngle) * 0.4);
     this.crouchO = this.crouch; this.crouch = this.crouching ? Math.min(f(this.crouch + 0.2), 5) : 0;
   }

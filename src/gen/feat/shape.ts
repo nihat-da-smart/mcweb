@@ -29,6 +29,17 @@ const CLOCKWISE = [0, 1, 5, 4, 2, 3];
 /** BlockBehaviour.UPDATE_SHAPE_ORDER */
 export const UPDATE_SHAPE_ORDER = [4, 5, 2, 3, 0, 1];
 const WATER_DELAY = 5, LAVA_DELAY = 30;
+/** the block classes whose block entity is a Container (the hopper's and the jukebox's Container) */
+const CONTAINER_CLASSES = ['ShulkerBoxBlock', 'BrewingStandBlock', 'ChestBlock', 'BarrelBlock', 'AbstractFurnaceBlock', 'DispenserBlock', 'HopperBlock', 'JukeboxBlock', 'ChiseledBookShelfBlock', 'DecoratedPotBlock', 'ShelfBlock', 'CrafterBlock'];
+/**
+ * JukeboxBlockEntity.isInPlaylistMode (26.4): a block of jukebox_containers with a container above the jukebox, a chest only
+ * when it is single
+ */
+export function inPlaylistMode(blocks: Blocks, info: StateInfo, tag: (n: string) => Uint8Array, get: (x: number, y: number, z: number) => number, x: number, y: number, z: number): boolean {
+  const above = get(x, y + 1, z), name = blocks.name(above);
+  if (!tag('jukebox_containers')[above] || !(info.flags[above] & F.BLOCK_ENTITY) || !CONTAINER_CLASSES.some((c) => info.isA(name, c))) return false;
+  return !info.isA(name, 'ChestBlock') || (blocks.get(above, 'type') ?? 'single') === 'single';
+}
 
 export class ShapeUpdater {
   private handlers: Handler[][] = [];
@@ -126,8 +137,10 @@ export class ShapeUpdater {
       },
       LeavesBlock: (c) => {
         wl(c);
-        const dist = (tag('prevents_nearby_leaf_decay')[c.ns] ? 0 : b.hasProp(c.ns, 'distance') ? +get(c.ns, 'distance')! : 7) + 1;
-        if (c.T && (dist !== 1 || +get(c.s, 'distance')! !== dist)) c.T.blockTick(c.x, c.y, c.z, 1, sb[c.s]);
+        // LeavesBlock.getDistanceAt (only leaves have that distance: scaffolding's is another property)
+        const dist = (tag('prevents_nearby_leaf_decay')[c.ns] ? 0 : isA(c.ns, 'LeavesBlock') ? +get(c.ns, 'distance')! : 7) + 1;
+        // (26.4: a tick only when the distance it has is not what the neighbour says)
+        if (c.T && +get(c.s, 'distance')! !== dist) c.T.blockTick(c.x, c.y, c.z, 1, sb[c.s]);
         return c.s;
       },
       MangroveRootsBlock: waterlogOnly,
@@ -165,7 +178,7 @@ export class ShapeUpdater {
       SnowyBlock: (c, sup) => (c.d === UP ? b.with(c.s, 'snowy', String(tag('snow')[c.ns] === 1)) : sup()),
       HugeMushroomBlock: (c, sup) => (sb[c.ns] === sb[c.s] ? b.with(c.s, DIRN[c.d], 'false') : sup()),
       ShelfMushroomBlock: (c, sup) => (c.d === OPP[facing(c.s)] && !surv(c) ? AIR : sup()),
-      AmethystClusterBlock: (c, sup) => { wl(c); return c.d === OPP[facing(c.s)] && !surv(c) ? AIR : sup(); },
+      AbstractCrystalClusterBlock: (c, sup) => { wl(c); return c.d === OPP[facing(c.s)] && !surv(c) ? AIR : sup(); },
       // ---------------- corals
       CoralBlock: (c, sup) => {
         let water = false; for (let d = 0; d < 6; d++) if ((fl[c.R.get(c.x + DX[d], c.y + DY[d], c.z + DZ[d])] & 3) === 1) { water = true; break; }
@@ -316,6 +329,8 @@ export class ShapeUpdater {
       DecoratedPotBlock: waterlogOnly, DriedGhastBlock: waterlogOnly, EnderChestBlock: waterlogOnly, HeavyCoreBlock: waterlogOnly, LightBlock: waterlogOnly, LightningRodBlock: waterlogOnly,
       SculkSensorBlock: waterlogOnly, SculkShriekerBlock: waterlogOnly, ShelfBlock: waterlogOnly, SignBlock: waterlogOnly, SlabBlock: waterlogOnly, TrapDoorBlock: waterlogOnly,
       WaterloggedTransparentBlock: waterlogOnly,
+      // JukeboxBlock.updateShape (26.4): playlist mode with a single chest over it
+      JukeboxBlock: (c) => { const on_ = inPlaylistMode(b, info, tag, (x, y, z) => c.R.get(x, y, z), c.x, c.y, c.z); return on(c.s, 'playlist_mode') === on_ ? c.s : b.with(c.s, 'playlist_mode', on_ ? 'true' : 'false'); },
       // ChestBlock: a single chest joins a half that points at it; a half whose partner goes away is single again
       ChestBlock: (c, sup) => {
         wl(c);
@@ -448,7 +463,8 @@ export class ShapeUpdater {
   }
   /** WallBlock.updateShape(level, state, topPos, topNeighbour, north, east, south, west): con is indexed by direction */
   wallState(s: number, above: number, con: boolean[]): number {
-    const b = this.blocks, shape = this.info.collision[above];
+    // (26.4: a block in wall_side_shape_override is tested with its outline, not its collision shape)
+    const b = this.blocks, shape = this.rules.tag('wall_side_shape_override')[above] === 1 ? this.info.outline[above] : this.info.collision[above];
     // TEST_SHAPES_WALL per direction and TEST_SHAPE_POST
     const T = [null, null, [7, 0, 9, 9], [7, 7, 9, 16], [0, 7, 9, 9], [7, 7, 16, 9]] as (number[] | null)[];
     const side = ['', '', '', '', '', ''];

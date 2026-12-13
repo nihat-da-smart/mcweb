@@ -89,7 +89,8 @@ class TabButton {
   render(g: Gfx, game: Game, mx: number, my: number, dt: number) {
     if (!this.visible) return;
     const c = g.ctx, animate = this.anim > 0;
-    if (animate) { const sq = 1 + 0.1 * Math.sin((this.anim / 15) * Math.PI); c.save(); c.translate(this.x + 8, this.y + 12); c.scale(1, sq); c.translate(-(this.x + 8), -(this.y + 12)); }
+    // (26.4 ItemTabButton: squeezed about the tab's centre)
+    if (animate) { const sq = 1 + 0.1 * Math.sin((this.anim / 15) * Math.PI), cx = this.x + 35 / 2, cy = this.y + 27 / 2; c.save(); c.translate(cx, cy); c.scale(1, sq); c.translate(-cx, -cy); }
     g.sprite(this.selected ? 'recipe_book/tab_selected' : 'recipe_book/tab', this.x - (this.selected ? 2 : 0), this.y, 35, 27);
     const move = this.selected ? -2 : 0, icons = this.info.icons;
     if (icons.length > 1) { fakeItem(game, g, { id: icons[0], count: 1 }, this.x + 3 + move, this.y + 5); fakeItem(game, g, { id: icons[1], count: 1 }, this.x + 14 + move, this.y + 5); }
@@ -135,9 +136,13 @@ class RecipeButton {
     const c = g.ctx, animate = this.anim > 0;
     if (animate) { const sq = 1 + 0.1 * Math.sin((this.anim / 15) * Math.PI); c.save(); c.translate(this.x + 8, this.y + 12); c.scale(sq, sq); c.translate(-(this.x + 8), -(this.y + 12)); this.anim -= dt; }
     g.sprite(sprite, this.x, this.y, 25, 25);
+    // (26.4: the button under the pointer is highlighted, behind its item and in front of it)
+    const lit = this.over(mx, my);
+    if (lit) g.sprite('recipe_book/slot_highlight_back', this.x, this.y, 25, 25);
     const st = this.displayStack(); let offset = 4;
     if (many && this.sameResult) { fakeItem(this.book.game, g, st, this.x + offset + 1, this.y + offset + 1); offset--; }
     fakeItem(this.book.game, g, st, this.x + offset, this.y + offset);
+    if (lit) g.sprite('recipe_book/slot_highlight_front', this.x, this.y, 25, 25);
     if (animate) c.restore();
   }
 }
@@ -238,7 +243,9 @@ class Page {
       g.text(t, xo - Math.trunc(g.a.textWidth(t) / 2) + 73, yo + 141, 0xffffff);
     }
     this.hovered = null;
-    for (const b of this.buttons) { b.render(g, mx, my, dt); if (b.visible && b.over(mx, my)) this.hovered = b; }
+    // (setRecipeGridActive: under the overlay the buttons are not pointed at)
+    const gx = this.overlay.visible ? -1 : mx, gy = this.overlay.visible ? -1 : my;
+    for (const b of this.buttons) { b.render(g, gx, gy, dt); if (b.visible && b.over(gx, gy)) this.hovered = b; }
     for (const [a, name] of [[this.forward, 'page_forward'], [this.back, 'page_backward']] as const) {
       if (!a.visible) continue;
       const over = inside(a.x, a.y, 12, 17, mx, my);
@@ -250,9 +257,11 @@ class Page {
   /** extractTooltip: the recipe under the pointer, or what a page arrow does */
   tooltip(g: Gfx, mx: number, my: number) {
     if (this.overlay.visible) return;
-    if (this.hovered) { g.tooltip(this.hovered.tooltip(), mx, my); return; }
-    if (this.forward.visible && inside(this.forward.x, this.forward.y, 12, 17, mx, my)) g.tooltip(g.wrap(this.book.tr('gui.recipebook.next_page'), 170), mx, my);
-    else if (this.back.visible && inside(this.back.x, this.back.y, 12, 17, mx, my)) g.tooltip(g.wrap(this.book.tr('gui.recipebook.previous_page'), 170), mx, my);
+    // (26.4: RecipeButton.createTooltip, the item's tooltip and whether it has more recipes, Tooltip.createForItem)
+    if (this.hovered) { const st = this.hovered.displayStack(); g.itemTooltip(this.hovered.tooltip(), mx, my, null, tooltipStyle(st), !st.noSplit); return; }
+    // (the page buttons' tooltips, Tooltip.create: under the button)
+    if (this.forward.visible && inside(this.forward.x, this.forward.y, 12, 17, mx, my)) g.widgetTooltip(g.split(this.book.tr('gui.recipebook.next_page'), 170), mx, my, this.forward.x, this.forward.y, 12, 17);
+    else if (this.back.visible && inside(this.back.x, this.back.y, 12, 17, mx, my)) g.widgetTooltip(g.split(this.book.tr('gui.recipebook.previous_page'), 170), mx, my, this.back.x, this.back.y, 12, 17);
   }
   setInvisible() { this.overlay.visible = false; }
   mouseClicked(mx: number, my: number, button: number, xo: number, yo: number): boolean {
@@ -265,10 +274,12 @@ class Page {
     if (button === LEFT && this.forward.visible && inside(this.forward.x, this.forward.y, 12, 17, mx, my)) { uiSound.click(); this.updateArrows(); this.currentPage++; this.updateButtonsForPage(); return true; }
     if (button === LEFT && this.back.visible && inside(this.back.x, this.back.y, 12, 17, mx, my)) { uiSound.click(); this.updateArrows(); this.currentPage--; this.updateButtonsForPage(); return true; }
     for (const b of this.buttons) {
-      if ((button !== LEFT && button !== RIGHT) || !b.over(mx, my)) continue;
-      uiSound.click();
-      if (button === LEFT) { this.lastClickedRecipe = b.currentRecipe(); this.lastClickedCollection = b.collection; }
-      else if (!this.overlay.visible && !b.onlyOption) this.overlay.init(b.collection!, this.filtering, b.x, b.y, xo + Math.trunc(147 / 2), yo + 13 + Math.trunc(166 / 2), 25);
+      if (!b.over(mx, my)) continue;
+      // (26.4 RecipeButton.mouseClicked: a right click opens the overlay, with the click, where the button has more recipes,
+      // centred on the page (RecipeBookComponent.tryOpenOverlay); otherwise only a left click does anything, placing the recipe)
+      if (button === RIGHT && !this.overlay.visible && !b.onlyOption) { uiSound.click(); this.overlay.init(b.collection!, this.filtering, b.x, b.y, xo + 11 + Math.trunc(125 / 2), yo + 31 + Math.trunc(126 / 2), 25); return true; }
+      if (button !== LEFT) return false;
+      uiSound.click(); this.lastClickedRecipe = b.currentRecipe(); this.lastClickedCollection = b.collection;
       return true;
     }
     return false;
@@ -413,9 +424,15 @@ export class RecipeBookComponent {
     if (!this.visible) return;
     this.page.tooltip(g, mx, my);
     const xo = this.xo, yo = this.yo;
-    if (inside(xo + 110, yo + 12, 26, 16, mx, my)) g.tooltip(g.wrap(this.tr(this.isFiltering() ? FILTER_NAME[this.type] : 'gui.recipebook.toggleRecipes.all'), 170), mx, my);
+    // (26.4: while the overlay is open the rest of the book is drawn without the pointer: no tooltips of its widgets)
+    if (!this.page.overlay.visible) {
+      if (inside(xo + 110, yo + 12, 26, 16, mx, my)) g.widgetTooltip(g.split(this.tr(this.isFiltering() ? FILTER_NAME[this.type] : 'gui.recipebook.toggleRecipes.all'), 170), mx, my, xo + 110, yo + 12, 26, 16);
+      // (ItemTabButton: each tab has its name for a tooltip, the search tab "All Recipes")
+      for (const t of this.tabs) if (t.over(mx, my)) { g.widgetTooltip(g.split(this.tr(t.category.startsWith('search_') ? 'gui.recipebook.tab.all' : 'recipe_book_category.minecraft.' + t.category), 170), mx, my, t.x, t.y, 35, 27); break; }
+    }
     const st = this.ghost.tooltipItem(hovered);
-    if (st) g.tooltip(this.tooltip(st), mx, my, null, true, tooltipStyle(st));
+    // (GhostSlots.getTooltip, 26.4: Tooltip.createForItem)
+    if (st) g.itemTooltip(this.tooltip(st), mx, my, null, tooltipStyle(st), !st.noSplit);
   }
   renderGhost(g: Gfx, left: number, top: number, bigResult: boolean) { this.ghost.render(g, left, top, bigResult); }
   mouseClicked(mx: number, my: number, button: number, shift: boolean): boolean {
@@ -423,11 +440,7 @@ export class RecipeBookComponent {
     const xo = this.xo, yo = this.yo;
     if (this.page.mouseClicked(mx, my, button, xo, yo)) {
       const recipe = this.page.lastClickedRecipe, collection = this.page.lastClickedCollection;
-      if (recipe !== null && collection) {
-        if (!this.tryPlaceRecipe(collection, recipe, shift)) return false;
-        this.lastRecipeCollection = collection; this.lastRecipe = recipe;
-        if (!this.isOffsetNextToMainGui()) this.setVisible(false);
-      }
+      if (recipe !== null && collection) this.tryPlaceRecipe(collection, recipe, shift);
       return true;
     }
     // the search box (or the magnifier before it) takes the focus
@@ -452,15 +465,21 @@ export class RecipeBookComponent {
   mouseDragged(mx: number, my: number) { if (this.search?.focused) this.search.mouseDrag(mx); }
   mouseReleased() { this.search?.mouseUp(); }
   /** tryPlaceRecipe: the server puts the recipe into the grid, or shows it as a ghost when the items are not there */
-  private tryPlaceRecipe(collection: RecipeCollection, recipe: number, useMax: boolean): boolean {
-    if (!collection.isCraftable(recipe) && recipe === this.lastPlacedRecipe) return false;
-    this.lastPlacedRecipe = recipe;
+  // (26.4: the recipe placed is the one the repeat key places again; a book that covers the menu closes)
+  private tryPlaceRecipe(collection: RecipeCollection, recipe: number, useMax: boolean) {
+    if (!collection.isCraftable(recipe) && recipe === this.lastPlacedRecipe) return;
+    this.lastPlacedRecipe = recipe; this.lastRecipeCollection = collection; this.lastRecipe = recipe;
     this.ghost.clear();
     // (on a server: MultiPlayerGameMode.handlePlaceRecipe asks it, and a ghost comes back when the items are not there)
     const rb = this.book.remote, id = this.menu.remoteId();
-    if (rb) { if (id !== undefined) rb.place(id, recipe, useMax); return true; }
-    const d = this.book.displays[recipe], ghost = this.book.place(d, this.menu.access(), useMax);
-    if (ghost) this.fillGhostRecipe(ghost);
+    if (rb) { if (id !== undefined) rb.place(id, recipe, useMax); }
+    else { const d = this.book.displays[recipe], ghost = this.book.place(d, this.menu.access(), useMax); if (ghost) this.fillGhostRecipe(ghost); }
+    if (!this.isOffsetNextToMainGui()) this.setVisible(false);
+  }
+  /** repeatLastRecipe: the repeat key places the recipe placed last again (with shift, as many as there are) */
+  repeatLastRecipe(useMax: boolean): boolean {
+    if (!this.lastRecipeCollection || this.lastRecipe === null) return false;
+    uiSound.click(); this.tryPlaceRecipe(this.lastRecipeCollection, this.lastRecipe, useMax);
     return true;
   }
   fillGhostRecipe(d: RecipeDisplay) { this.ghost.clear(); this.menu.fillGhost(this.ghost, d); }
@@ -478,10 +497,6 @@ export class RecipeBookComponent {
     if (box.keyDown(e)) { this.checkSearchStringUpdate(); return true; }
     if (box.focused && e.code !== 'Escape') return true;
     if (this.game.options.keys.chat.matches(key) && !box.focused) { this.ignoreTextInput = true; box.setFocused(true); return true; }
-    if ((e.code === 'Enter' || e.code === 'Space' || e.code === 'NumpadEnter') && this.lastRecipeCollection && this.lastRecipe !== null) {
-      uiSound.click();
-      return this.tryPlaceRecipe(this.lastRecipeCollection, this.lastRecipe, e.shiftKey);
-    }
     return false;
   }
   keyReleased() { this.ignoreTextInput = false; }

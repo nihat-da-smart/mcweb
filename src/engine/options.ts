@@ -17,6 +17,8 @@ export class Options {
   graphicsPreset = 'fancy'; biomeBlendRadius = 2; prioritizeChunkUpdates = 'none'; simulationDistance = 12; ao = true;
   cloudStatus = 'fancy'; particles = 'all'; mipmapLevels = 4; entityShadows = true; entityDistanceScaling = 1; cloudRange = 128;
   cutoutLeaves = true; improvedTransparency = false; textureFiltering = 'none'; maxAnisotropyBit = 2; weatherRadius = 10;
+  /** (26.4) Options.improvedFog: the far terrain fades into the sky drawn behind it rather than into the fog's colour */
+  improvedFog = true;
   framerateLimit = 120; enableVsync = true; inactivityFpsLimit = 'afk'; exclusiveFullscreen = false; graphicsApi = 'default';
   showAutosaveIndicator = true; chunkSectionFadeInTime = 0.75;
   // the online options (OnlineOptionsScreen): listed among a server's players, the Realms notifications, the friends'
@@ -48,6 +50,10 @@ export class Options {
   chatOpacity = 1; chatScale = 1; chatLineSpacing = 0; chatDelay = 0; chatWidth = 1; chatHeightFocused = 1; chatHeightUnfocused = 70 / 160;
   /** NarratorStatus: off, all, chat or system */
   narrator = 'off'; autoSuggestions = true; hideMatchedNames = true; reducedDebugInfo = false; onlyShowSecureChat = false; saveChatDrafts = false;
+  /** Options.joinedFirstServer: the toast of the Other Players key has been shown */
+  joinedFirstServer = false;
+  /** the GUI scale of the debug screen: -1 the same as the rest, 0 half the largest there is room for, else that scale where it is smaller */
+  debugGuiScale = -1;
   // accessibility settings (AccessibilityOptionsScreen)
   highContrast = false; highContrastBlockOutline = false; menuBackgroundBlurriness = 5; panoramaSpeed = 1; hideSplashTexts = false; hideLightningFlash = false; darkMojangStudiosBackground = false;
   /** the strength of the swirl of portals and nausea, of the changes of the field of view, of the pulse of darkness and of the tilt when hurt */

@@ -3,7 +3,7 @@ import type { Blocks } from '../shared/blocks';
 import { StateInfo, F, DIRS, OPP } from '../shared/stateinfo';
 import { blockWithin } from '../game/worldborder';
 import type { Rules, Reader } from '../gen/feat/rules';
-import type { ShapeUpdater } from '../gen/feat/shape';
+import { inPlaylistMode, type ShapeUpdater } from '../gen/feat/shape';
 
 export interface PlaceCtx {
   x: number; y: number; z: number; face: number; hx: number; hy: number; hz: number; yaw: number; pitch: number; sneaking: boolean;
@@ -270,8 +270,8 @@ export class Placement {
       // EndRodBlock.getStateForPlacement: out of the clicked face, but turned round on the end of a rod that points the same way
       const d = DIRS[OPP[c.face]], behind = lvl.getState(c.x + d[0], c.y + d[1], c.z + d[2]);
       s = b.with(s, 'facing', b.name(behind) === block && b.get(behind, 'facing') === face ? DIRN[OPP[c.face]] : face);
-    } else if (this.is(block, 'RodBlock') || this.is(block, 'AmethystClusterBlock') || this.is(block, 'ShulkerBoxBlock')) {
-      // RodBlock, AmethystClusterBlock and ShulkerBoxBlock: out of the clicked face
+    } else if (this.is(block, 'RodBlock') || this.is(block, 'AbstractCrystalClusterBlock') || this.is(block, 'ShulkerBoxBlock')) {
+      // RodBlock, AbstractCrystalClusterBlock (amethyst buds and ice crystals) and ShulkerBoxBlock: out of the clicked face
       s = this.setIf(s, 'facing', face);
     } else if (this.is(block, 'BambooStalkBlock')) {
       // BambooStalkBlock.getStateForPlacement: not into a fluid; on what bamboo grows on a shoot, unless there is bamboo below
@@ -288,9 +288,14 @@ export class Placement {
       for (const dn of this.looking(c)) { if (dn < 2) continue; const st = b.with(s, 'facing', DIRN[cocoa ? dn : OPP[dn]]); if (this.canSurvive(st, c.x, c.y, c.z)) { found = st; break; } }
       if (found < 0) return -1;
       s = found;
+    } else if (this.is(block, 'JukeboxBlock')) {
+      // JukeboxBlock.getStateForPlacement (26.4): in playlist mode under a single chest
+      s = b.with(s, 'playlist_mode', inPlaylistMode(b, this.info, (n) => this.rules.tag(n), (x, y, z) => this.level.getState(x, y, z), c.x, c.y, c.z) ? 'true' : 'false');
     } else if (this.is(block, 'SpeleothemBlock')) {
       s = this.speleothem(block, s, c);
       if (s < 0) return -1;
+      // IcicleBlock.getStateForPlacement (26.4): attached when it is the first piece
+      if (block === 'icicle') { const lvl = this.level, own = (dy: number) => b.name(lvl.getState(c.x, c.y + dy, c.z)) === 'icicle'; s = b.with(s, 'attached', b.get(s, 'vertical_direction') === 'down' ? (!own(1) ? 'true' : 'false') : (!own(-1) ? 'true' : 'false')); }
     } else if (this.is(block, 'BellBlock')) {
       // BellBlock.getStateForPlacement: on a floor or under a ceiling facing the way the player looks; on a wall facing out of it,
       // between two walls when both sides are sturdy; failing that standing on the floor or hanging from above
@@ -371,7 +376,7 @@ export class Placement {
       s = b.with(s, 'persistent', 'true');
       if (b.hasProp(s, 'distance')) {
         let dist = 7; const keeps = this.rules.tag('prevents_nearby_leaf_decay');
-        for (let d = 0; d < 6 && dist > 1; d++) { const o = DIRS[d], n = lvl.getState(c.x + o[0], c.y + o[1], c.z + o[2]); dist = Math.min(dist, (keeps[n] ? 0 : b.hasProp(n, 'distance') ? +b.get(n, 'distance')! : 7) + 1); }
+        for (let d = 0; d < 6 && dist > 1; d++) { const o = DIRS[d], n = lvl.getState(c.x + o[0], c.y + o[1], c.z + o[2]); dist = Math.min(dist, (keeps[n] ? 0 : this.is(b.name(n), 'LeavesBlock') ? +b.get(n, 'distance')! : 7) + 1); }
         s = b.with(s, 'distance', String(dist));
       }
     } else if (this.is(block, 'NoteBlock')) {

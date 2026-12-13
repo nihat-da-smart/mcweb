@@ -14,7 +14,7 @@ import { JOB_SITES, isVillagePoi } from '../poi';
 import { villagerType } from './monsters';
 
 /** VillagerHostilesSensor: how close each kind may come before a villager panics */
-export const HOSTILE_DIST: Record<string, number> = { drowned: 8, evoker: 12, husk: 8, illusioner: 12, pillager: 15, ravager: 12, vex: 8, vindicator: 10, zoglin: 10, zombie: 8, zombie_villager: 8 };
+export const HOSTILE_DIST: Record<string, number> = { drowned: 8, evoker: 12, frostbite: 8, husk: 8, illusioner: 12, pillager: 15, ravager: 12, vex: 8, vindicator: 10, zoglin: 10, zombie: 8, zombie_villager: 8 };
 /** VillagerData: the experience each level ends at */
 export const LEVEL_XP = [0, 10, 70, 150, 250];
 export const villagerTypeOf = (biome: string) => villagerType(biome.replace(/^minecraft:/, ''));

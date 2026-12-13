@@ -8,6 +8,7 @@ import { Pose } from '../engine/pose';
 import type { GSource } from './vibrations';
 import { fromPlain, type Compound } from './cmd/tag';
 import { loadTestBlockData, loadTestInstanceData, freshTestInstance } from './gametests';
+import { inPlaylistMode } from '../gen/feat/shape';
 
 export interface BlockEntity {
   type: string; x: number; y: number; z: number;
@@ -18,8 +19,8 @@ export interface BlockEntity {
   used?: Record<string, number>;
   /** hopper: ticks until it moves the next item (TransferCooldown), and the game tick it last had its turn in */
   cooldown?: number; ticked?: number;
-  /** jukebox: the song that plays (JukeboxSongPlayer) and for how many ticks it has */
-  song?: string; songTicks?: number;
+  /** jukebox: the song that plays (JukeboxSongPlayer) and for how many ticks it has; (26.4) the slot of the chest over it its playlist is at */
+  song?: string; songTicks?: number; playlistPos?: number;
   /** RandomizableContainer: the loot table that fills the container when it is first looked into, and its seed */
   lootTable?: string; lootSeed?: string;
   /** spawner: BaseSpawner's settings and countdown */
@@ -302,14 +303,47 @@ export class BlockEntities {
     const all = this.game.survival.gameData.jukeboxSongs;
     return all ? all[id] ?? null : { sound: 'music_disc.' + id, length: 180, comparator: 1, name: 'jukebox_song.minecraft.' + id };
   }
-  /** JukeboxBlockEntity.onSongChanged: the blocks around hear about the signal, comparators read again */
-  private songChanged(e: BlockEntity) { const g = this.game; g.sim.updateNeighborsAt(e.x, e.y, e.z, g.blocks.stateBlock[g.blocks.id('jukebox')]); this.changed(e); }
+  /**
+   * JukeboxBlockEntity.onSongChanged: (26.4) a song that stopped in playlist mode goes on with the next disc of the chest over
+   * it, or plays again; the blocks around hear about the signal, comparators read again
+   */
+  private songChanged(e: BlockEntity) {
+    const g = this.game;
+    if (!e.song && this.shouldLoop(e)) this.advancePlaylist(e, true);
+    g.sim.updateNeighborsAt(e.x, e.y, e.z, g.blocks.stateBlock[g.blocks.id('jukebox')]); this.changed(e);
+  }
+  /** JukeboxBlockEntity.isInPlaylistMode (26.4): a single chest (of jukebox_containers) with its container over the jukebox */
+  private playlistMode(x: number, y: number, z: number): boolean {
+    const g = this.game;
+    return inPlaylistMode(g.blocks, g.info, (n) => g.sim.rules.tag(n), (a, b, c) => g.world.getState(a, b, c), x, y, z) && !!this.get(x, y + 1, z)?.items;
+  }
+  /** JukeboxBlockEntity.shouldLoop: a disc in it, in playlist mode */
+  private shouldLoop(e: BlockEntity): boolean { return !!this.songOf(e.items?.[0] ?? null) && this.playlistMode(e.x, e.y, e.z); }
+  /** JukeboxBlockEntity.findNextPlaylistPosition: the next slot after the one given (round to it again) that holds a disc */
+  findNextPlaylistPos(items: (ItemStack | null)[], start: number): number | null {
+    const n = items.length, from = Math.min(Math.max(start, -1), n);
+    for (let off = 1; off <= n; off++) { const slot = (from + off) % n; if (this.songOf(items[slot])) return slot; }
+    return null;
+  }
+  /**
+   * JukeboxBlockEntity.tryToAdvancePlaylist: with a container over it, the next disc of it changes places with the one in the
+   * jukebox (which then plays); with none, the disc there plays again if asked
+   */
+  private advancePlaylist(e: BlockEntity, replay: boolean) {
+    const c = this.get(e.x, e.y + 1, e.z); if (!c?.items) return;
+    const pos = this.findNextPlaylistPos(c.items, e.playlistPos ?? -1);
+    if (pos === null) { delete e.playlistPos; if (replay) this.jukeboxSet(e, e.items![0]); return; }
+    e.playlistPos = pos;
+    const rec = c.items[pos]; c.items[pos] = e.items![0]; this.changed(c);
+    this.jukeboxSet(e, rec);
+  }
   /** JukeboxBlockEntity.setTheItem: a disc goes in and plays, or the slot is emptied and the music stops */
   jukeboxSet(e: BlockEntity, st: ItemStack | null) {
     const g = this.game, b = g.blocks; e.items![0] = st;
-    // notifyItemChangedInJukebox (not when the block itself is already gone)
+    // notifyItemChangedInJukebox (not when the block itself is already gone; 26.4: no block change heard for a disc that a
+    // playlist puts in)
     const state = g.world.getState(e.x, e.y, e.z);
-    if (g.info.isA(b.name(state), 'JukeboxBlock')) { const ns = b.with(state, 'has_record', st ? 'true' : 'false'); g.sim.setBlock(e.x, e.y, e.z, ns, 2); g.vibes.atBlock('block_change', e.x, e.y, e.z, null, ns); }
+    if (g.info.isA(b.name(state), 'JukeboxBlock')) { const ns = b.with(state, 'has_record', st ? 'true' : 'false'); g.sim.setBlock(e.x, e.y, e.z, ns, 2); if (!st || !this.playlistMode(e.x, e.y, e.z)) g.vibes.atBlock('block_change', e.x, e.y, e.z, null, ns); }
     const song = this.songOf(st);
     if (song && this.songData(song)) {
       // JukeboxSongPlayer.play
@@ -322,13 +356,13 @@ export class BlockEntities {
     // (GameEvent.JUKEBOX_STOP_PLAY: dancing allays stop)
     delete e.song; e.songTicks = 0; this.game.mobs?.gameEvent('jukebox_stop_play', e.x, e.y, e.z); this.game.recordEvent(e.x, e.y, e.z, null); this.songChanged(e);
   }
-  /** JukeboxBlockEntity.popOutTheItem: the disc jumps out on top */
+  /** JukeboxBlockEntity.popOutTheItem: the disc jumps out on top (26.4: on top of the chest of a playlist) */
   jukeboxPop(e: BlockEntity) {
     const st = e.items![0]; if (!st) return;
     const g = this.game, R = Math.random;
     this.jukeboxSet(e, null);
-    const x = e.x + 0.5 + (Math.fround(R()) - 0.5) * 0.7, z = e.z + 0.5 + (Math.fround(R()) - 0.5) * 0.7;
-    g.survival.entities.spawn(x, e.y + 1.01, z, { ...st });
+    if (this.playlistMode(e.x, e.y, e.z)) g.survival.entities.spawn(e.x + 0.5, e.y + Math.fround(2.2), e.z + 0.5, { ...st });
+    else { const x = e.x + 0.5 + (Math.fround(R()) - 0.5) * 0.7, z = e.z + 0.5 + (Math.fround(R()) - 0.5) * 0.7; g.survival.entities.spawn(x, e.y + 1.01, z, { ...st }); }
     this.songChanged(e);
   }
   /** what the jukebox at a position tells redstone: 15 while a song plays, and the number of its disc for comparators */
@@ -342,8 +376,18 @@ export class BlockEntities {
     const len = d ? Math.fround(Math.fround(d.length) * 20) : 0;
     if (!d || t >= Math.ceil(len) + 20) { this.jukeboxStop(e); return; }
     // (GameEvent.JUKEBOX_PLAY every second: allays within ten blocks dance)
-    if (t % 20 === 0) { g.mobs?.gameEvent('jukebox_play', e.x, e.y, e.z); g.effects.spawn('note', e.x + 0.5, e.y + 1.2, e.z + 0.5, Math.floor(Math.random() * 4) / 24, 0, 0); }
+    // (26.4: the notes rise from the chest of a playlist)
+    if (t % 20 === 0) { g.mobs?.gameEvent('jukebox_play', e.x, e.y, e.z); g.effects.spawn('note', e.x + 0.5, e.y + Math.fround(1.2 + (this.shouldLoop(e) ? 1 : 0)), e.z + 0.5, Math.floor(Math.random() * 4) / 24, 0, 0); }
     e.songTicks = t + 1;
+  }
+  /**
+   * JukeboxBlock.getTicker (26.4): with a disc in it the song plays on (or, ended in playlist mode, the next one comes); empty
+   * in playlist mode it takes the next disc of the chest over it
+   */
+  private tickJukeboxBlock(e: BlockEntity) {
+    const g = this.game, st = g.world.getState(e.x, e.y, e.z), b = g.blocks;
+    if (b.get(st, 'has_record') === 'true') { if (e.song) this.tickJukebox(e); else if (this.shouldLoop(e)) this.advancePlaylist(e, true); }
+    else if (b.get(st, 'playlist_mode') === 'true') this.advancePlaylist(e, false);
   }
 
   // ---------------- furnaces (AbstractFurnaceBlockEntity)
@@ -671,7 +715,7 @@ export class BlockEntities {
       else if (e.type === 'furnace') { if ((e.lit ?? 0) > 0 || (e.cook ?? 0) > 0 || (e.items![0] && e.items![1])) this.tickFurnace(e); }
       else if (e.type === 'hopper') transfer.tickHopper(e);
       else if (e.type === 'crafter') { if (e.craftTicks) g.crafters.tick(e); }
-      else if (e.type === 'jukebox') { if (e.song) this.tickJukebox(e); }
+      else if (e.type === 'jukebox') this.tickJukeboxBlock(e);
       else if (e.type === 'spawner') this.game.spawners.tick(e);
       else if (e.type === 'beacon') this.tickBeacon(e);
       else if (e.type === 'conduit') g.conduits.tick(e);

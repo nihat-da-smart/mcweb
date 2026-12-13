@@ -2,7 +2,7 @@
 // around a centre, at least a distance from each other, each on top of safe ground. The ground of chunks that are not
 // loaded is looked at as they are saved or as they will be made (World.peekChunk), so the command may finish a little later.
 import { command, javaFloat, javaFixed, type Cmd } from '../engine';
-import { getEntities, type Selector, type WC } from '../selector';
+import { getEntities, xzOf, type Selector, type Coords2 } from '../selector';
 import { F } from '../../../shared/stateinfo';
 import type { Ent } from '../ents';
 import { CmdError } from '../source';
@@ -98,8 +98,8 @@ function* spread(c: Cmd, center: [number, number], spreadDist: number, maxRange:
 function spreadPlayers(c: Cmd, maxHeight: number, teams: boolean): number {
   const g = c.g, minY = g.world.minY;
   // (Vec2Argument.getVec2: the centre as floats)
-  const [wx, wz] = c.get<[WC, WC]>('center'), sp = c.src.pos;
-  const center: [number, number] = [f(wx.rel ? sp[0] + wx.v : wx.v), f(wz.rel ? sp[2] + wz.v : wz.v)];
+  const xz = xzOf(c.get<Coords2>('center'), c.src);
+  const center: [number, number] = [f(xz[0]), f(xz[1])];
   const spreadDist = c.get<number>('spreadDistance'), maxRange = c.get<number>('maxRange'), ents = getEntities(c.get<Selector>('targets'), c.src);
   if (maxHeight < minY) throw c.fail('commands.spreadplayers.failed.invalid.height', maxHeight, minY);
   const cache = new Map<string, Uint16Array | null>(), w = g.world, src = c.src;

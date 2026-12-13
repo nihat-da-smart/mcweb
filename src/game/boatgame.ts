@@ -40,6 +40,7 @@ export class BoatGame {
       destroyBlock: (b, x, y, z) => g.mobs.world.destroyBlock(x, y, z, true, this.src(b)),
       random: Math.random,
       tag: (s, t) => g.mobs.world.blockTag(s, t),
+      fastLava: () => g.sim.fastLava,
       minY: g.world.minY,
       inRain: (b) => g.weather.inRain(b.x, b.y, b.z, b.y + BOAT_HEIGHT),
       onDestroy: (b, drop) => this.destroyed(b, drop),
@@ -175,13 +176,15 @@ export class BoatGame {
   }
   /**
    * VehicleEntity.destroy and AbstractChestBoat.remove: the boat as an item (unless it was taken away by a creative player's
-   * blow or the entity_drops rule is off) and what its chest held (Containers.dropContents)
+   * blow or the entity_drops rule is off) and what its chest held (ContainerEntity.chestVehicleRemoved, 26.4: only with the
+   * entity_drops rule; a player's own blow that destroys it angers the piglins about whatever the rule)
    */
   private destroyed(b: Boat, drop: boolean) {
     const g = this.g, sv = g.survival, R = Math.random, tri = (mode: number, dev: number) => mode + dev * (R() - R());
     // AbstractBoat.remove: its own lead drops
     if (b.leash) this.dropLeash(b, true);
-    if (b.items) {
+    if (b.items && drop && b.byPlayer) g.mobs.angerPiglins(true);
+    if (b.items && g.rules.entityDrops) {
       const x = Math.floor(b.x), y = Math.floor(b.y), z = Math.floor(b.z);
       for (const s of b.items) {
         if (!s) continue;
@@ -189,8 +192,6 @@ export class BoatGame {
         while (s.count > 0) { const n = Math.min(s.count, Math.floor(R() * 21) + 10); s.count -= n; sv.entities.spawn(px, py, pz, { ...s, count: n }, tri(0, 0.11485000171139836), tri(0.2, 0.11485000171139836), tri(0, 0.11485000171139836)); }
       }
       b.items.fill(null);
-      // (ContainerEntity.chestVehicleDestroyed: piglins see their gold taken, unless the game rule entity_drops is off)
-      if (g.rules.entityDrops) g.mobs.angerPiglins(true);
     }
     if (drop && g.rules.entityDrops) { const st: ItemStack = { id: b.item, count: 1 }; if (b.name) st.name = b.name; sv.entities.spawn(b.x, b.y, b.z, st); }
     if (this.menuBoat === b) { this.menuBoat = null; if (g.ui.screen) g.ui.close(); }
@@ -220,7 +221,7 @@ export class BoatGame {
     if (!(dmg > 0)) return;
     const full = scale > 0.9, crit = full && p.fallDistance > 0 && !p.onGround && !p.inWater && !p.sprinting && !p.flying;
     if (crit) dmg *= 1.5;
-    this.boats.hurt(b, dmg, sv.creative, g.mobs.player);
+    this.boats.hurt(b, dmg, sv.creative, g.mobs.player, true);
     g.sounds.play(crit ? 'entity.player.attack.crit' : full ? 'entity.player.attack.strong' : 'entity.player.attack.weak', 1, 1, [p.x, p.y, p.z]);
   }
   /**

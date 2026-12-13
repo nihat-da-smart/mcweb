@@ -2,6 +2,7 @@
 // starts of a chunk (ChunkGenerator.createStructures), the starts that reach a chunk (createReferences) and the
 // terrain shaping around them during noise generation (Beardifier).
 import type { Blocks } from '../../shared/blocks';
+import { SOLID } from '../material';
 import type { StateInfo } from '../../shared/stateinfo';
 import type { TerrainGenerator } from '../chunkgen';
 import type { Sampler, SamplerContext, Volume } from '../density';
@@ -352,10 +353,10 @@ export class StructureSystem implements JigsawWorld {
       const r = random(), x = (cx << 4) + r.nextIntB(16), z = (cz << 4) + r.nextIntB(16), g = this.gen.gen, sea = g.seaLevel;
       let y = sampleHeight(def.height, r, this.genCtx());
       const col = this.gen.baseColumn(x, z), at = (yy: number) => { const i = yy - g.minY; return i >= 0 && i < col.length ? col[i] : 0; };
-      const soulSand = this.blocks.block('soul_sand');
+      // (26.4: an empty block over a solid one of the noise column)
       while (y > sea) {
-        const cur = at(y), below = at(--y);
-        if (cur === 0 && (this.blocks.stateBlock[below] === soulSand || ((this.info.sturdy[below] >> 1) & 1) === 1)) break;
+        y--;
+        if (at(y + 1) === 0 && at(y) === SOLID) break;
       }
       if (y > sea && biome(x, y, z)) {
         const rot = r.nextIntB(4), name = 'nether_fossils/fossil_' + (r.nextIntB(14) + 1), t = this.template('minecraft:' + name);
@@ -461,11 +462,12 @@ export class StructureSystem implements JigsawWorld {
     else if (placement === 'partly_buried') newY = surfaceY - ySpan + between(2, 8);
     else newY = surfaceY;
     const cols = [[bb.x0, bb.z0], [bb.x1, bb.z0], [bb.x0, bb.z1], [bb.x1, bb.z1]].map(([x, z]) => this.gen.baseColumn(x, z));
-    const def = this.gen.defaultBlock, ocean = placement === 'on_ocean_floor';
+    // (26.4: NoiseColumn.isSolid on the ocean floor, else !isEmpty)
+    const ocean = placement === 'on_ocean_floor';
     let y = newY;
     for (; y > minY; y--) {
       let n = 0;
-      for (const c of cols) { const i = y - this.gen.gen.minY, s = i >= 0 && i < c.length ? c[i] : 0; if (ocean ? s === def : s !== 0) { if (++n === 3) return y; } }
+      for (const c of cols) { const i = y - this.gen.gen.minY, s = i >= 0 && i < c.length ? c[i] : 0; if (ocean ? s === SOLID : s !== 0) { if (++n === 3) return y; } }
     }
     return y;
   }

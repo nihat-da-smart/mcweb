@@ -143,6 +143,8 @@ const THROWN_GRAVITY: Record<string, number> = { splash_potion: 0.05, lingering_
 /** how each throwable leaves the hand (the item's use): its sound, the upward tilt and the speed */
 export const THROWABLE: Record<string, [string, number, number]> = {
   snowball: ['entity.snowball.throw', 0, 1.5], egg: ['entity.egg.throw', 0, 1.5], blue_egg: ['entity.egg.throw', 0, 1.5], brown_egg: ['entity.egg.throw', 0, 1.5],
+  // (26.4: IceBallItem)
+  ice_ball: ['entity.ice_ball.throw', 0, 1.5],
   ender_pearl: ['entity.ender_pearl.throw', 0, 1.5], experience_bottle: ['entity.experience_bottle.throw', -20, 0.7],
   splash_potion: ['entity.splash_potion.throw', -20, 0.5], lingering_potion: ['entity.lingering_potion.throw', -20, 0.5],
 };
@@ -161,11 +163,32 @@ export class Projectiles {
    * Projectile.onHit: GameEvent.PROJECTILE_LAND, from the projectile (its owner known to the listeners): where it struck a
    * living thing, or at the middle of the block it struck, with that block
    */
-  /** Projectile.onHitBlock: what the block makes of being hit (Sim.projectileHit), with the owner behind it */
-  blockHit(owner: Owner, bx: number, by: number, bz: number, face: number, hitY: number, burning = false, fastTrident = false) {
-    const g = this.game, was = g.sim.actor, by0 = this.target(owner);
+  /**
+   * Projectile.mayInteract and mayBreak (26.4): an impact projectile (entity type tag impact_projectiles), where the game rule
+   * projectiles_can_break_blocks lets it, whose owner may change the world (ownerCanBreakBlock): a player not in adventure mode,
+   * a mob where mobs may grief, no one outside a world of adventure
+   */
+  mayBreak(owner: Owner, type: string): boolean {
+    const g = this.game, impact = (g.survival.gameData.entityTags?.impact_projectiles ?? ['arrow', 'spectral_arrow', 'firework_rocket', 'ice_ball', 'snowball', 'fireball', 'small_fireball', 'egg', 'trident', 'dragon_fireball', 'wither_skull', 'wind_charge', 'breeze_wind_charge']) as string[];
+    if (!impact.map((t) => t.replace(/^minecraft:/, '')).includes(type) || !g.rules.projectilesCanBreakBlocks) return false;
+    if (owner === null) return (g.save_?.defaultMode ?? g.save_?.mode) !== 'adventure';
+    if (owner === 'player') return g.survival.mode !== 'adventure';
+    return g.rules.mobGriefing !== false;
+  }
+  /**
+   * Projectile.onHitBlock: what the block makes of being hit (Sim.projectileHit), with the owner behind it; `type` is the
+   * projectile's entity type. A chorus flower breaks, a decorated pot cracks and breaks (with mayBreak)
+   */
+  blockHit(owner: Owner, bx: number, by: number, bz: number, face: number, hitY: number, burning = false, fastTrident = false, type = '') {
+    const g = this.game, was = g.sim.actor, by0 = this.target(owner), may = this.mayBreak(owner, type), state = g.world.getState(bx, by, bz), name = g.blocks.name(state);
     g.sim.actor = by0?.isPlayer ? by0 : null;
-    try { g.sim.projectileHit(bx, by, bz, face, hitY, burning, fastTrident, (owner === null || owner === 'player' || g.rules.mobGriefing !== false) && g.rules.projectilesCanBreakBlocks); } finally { g.sim.actor = was; }
+    try {
+      g.sim.projectileHit(bx, by, bz, face, hitY, burning, fastTrident, may);
+      // ChorusFlowerBlock.onProjectileHit
+      if (name === 'chorus_flower' && may) g.sim.destroyBlock(bx, by, bz, true);
+      // DecoratedPotBlock.onProjectileHit: it cracks and breaks, scattering its sherds and what it held
+      if (g.info.isA(name, 'DecoratedPotBlock') && may) { g.sim.setBlock(bx, by, bz, g.blocks.with(state, 'cracked', 'true'), 260); g.sim.destroyBlock(bx, by, bz, true); }
+    } finally { g.sim.actor = was; }
   }
   /**
    * CollisionGetter.clipIncludingBorder: the first block on the way; but a flight from inside the world border that would end
@@ -205,9 +228,9 @@ export class Projectiles {
     a.life = 0;
   }
   /** ProjectileDispenseBehavior for arrows: nobody's shot, anybody may pick it up (ArrowItem.asProjectile) */
-  dispenseArrow(x: number, y: number, z: number, dx: number, dy: number, dz: number, item: string): Arrow {
+  dispenseArrow(x: number, y: number, z: number, dx: number, dy: number, dz: number, item: string, pow = 1.1, uncertainty = 6): Arrow {
     const a = this.newArrow(x, y, z, null, item, 1);
-    this.shoot(a, dx, dy, dz, 1.1, 6);
+    this.shoot(a, dx, dy, dz, pow, uncertainty);
     return a;
   }
   /** a mob's shot (Projectile.spawnProjectileUsingShoot) */
@@ -252,7 +275,7 @@ export class Projectiles {
   /** Drowned.performRangedAttack: at a third of the target's height, aimed higher with the distance, at 1.6 (nobody picks it up) */
   mobTrident(owner: Mob, t: { x: number; y: number; z: number; height: number }, difficulty: number) {
     const a = this.newTrident(owner.x, owner.y + owner.eyeHeight - 0.10000000149011612, owner.z, owner, { id: 'trident', count: 1 }, 0);
-    const xd = t.x - owner.x, yd = t.y + t.height / 3 - a.y, zd = t.z - owner.z, dist = Math.hypot(xd, zd);
+    const xd = t.x - owner.x, yd = t.y + t.height * 0.3333333432674408 - a.y, zd = t.z - owner.z, dist = Math.sqrt(xd * xd + zd * zd);
     this.shoot(a, xd, yd + dist * 0.2, zd, 1.6, 14 - difficulty * 4);
   }
   /**
@@ -583,18 +606,12 @@ export class Projectiles {
   private onHitBlock(a: Arrow, bx: number, by: number, bz: number, state: number, hx = a.x, hy = a.y, hz = a.z, face = 1) {
     const g = this.game;
     a.lastState = state;
-    this.blockHit(a.owner, bx, by, bz, face, hy - by, a.fireTicks > 0, !!a.trident && Math.hypot(a.vx, a.vy, a.vz) > 0.6);
+    this.blockHit(a.owner, bx, by, bz, face, hy - by, a.fireTicks > 0, !!a.trident && Math.hypot(a.vx, a.vy, a.vz) > 0.6, a.trident ? 'trident' : a.item === 'spectral_arrow' ? 'spectral_arrow' : 'arrow');
     // TargetBlock.onProjectileHit: a signal that says how close to the middle the arrow landed (the target_hit statistic of
     // the player who shot it)
     if (g.blocks.name(state) === 'target') { const sig = g.sim.redstone.targetHit(bx, by, bz, hx, hy, hz, face, true); if (a.owner === 'player') { g.survival.stats.custom('target_hit'); g.advancements.targetHit(sig, { type: a.trident ? 'trident' : a.item === 'spectral_arrow' ? 'spectral_arrow' : 'arrow', x: a.x, y: a.y, z: a.z }); } }
     // TntBlock.onProjectileHit: a burning arrow lights it (a mob's arrow only where mobs may change the world)
     if (a.fireTicks > 0 && g.blocks.name(state) === 'tnt' && (a.owner === null || a.owner === 'player' || g.rules.mobGriefing) && this.prime(bx, by, bz, a.owner)) g.sim.setBlock(bx, by, bz, 0, 3);
-    // ChorusFlowerBlock.onProjectileHit: an arrow (an impact projectile) breaks a chorus flower (Projectile.mayInteract and
-    // mayBreak: the game rule projectiles_can_break_blocks)
-    const mayBreak = (a.owner === null || a.owner === 'player' || g.rules.mobGriefing) && g.rules.projectilesCanBreakBlocks;
-    if (g.blocks.name(state) === 'chorus_flower' && mayBreak) g.sim.destroyBlock(bx, by, bz, true);
-    // DecoratedPotBlock.onProjectileHit: it cracks and breaks, scattering its sherds and what it held
-    if (g.info.isA(g.blocks.name(state), 'DecoratedPotBlock') && mayBreak) { g.sim.setBlock(bx, by, bz, g.blocks.with(state, 'cracked', 'true'), 260); g.sim.destroyBlock(bx, by, bz, true); }
     // ThrownTrident.hitBlockEnchantmentEffects: channeling brings lightning down on a lightning rod under the open sky in a
     // thunderstorm, where the trident struck it
     if (a.trident && g.survival.ench.level(a.trident.stack, 'channeling') > 0 && g.weather.isThundering() && g.info.isA(g.blocks.name(state), 'LightningRodBlock') && g.weather.canSeeSky(bx, by, bz)) {
@@ -635,7 +652,8 @@ export class Projectiles {
    */
   prime(bx: number, by: number, bz: number, owner: Owner, fuse = 80, sound = true): boolean {
     const g = this.game; if (!g.rules.tntExplodes) return false;
-    const rot = Math.random() * f(Math.PI * 2), x = bx + 0.5, z = bz + 0.5;
+    // (new PrimedTnt: a random push sideways, from the level's random)
+    const rot = g.sim.random.nextDouble() * f(Math.PI * 2), x = bx + 0.5, z = bz + 0.5;
     this.tnt.push({ id: this.nextId++, x, y: by, z, ox: x, oy: by, oz: z, vx: -Math.sin(rot) * 0.02, vy: f(0.2), vz: -Math.cos(rot) * 0.02, fuse, owner, onGround: false, dead: false });
     // TntBlock.prime: the sound, and GameEvent.PRIME_FUSE by whoever lit it (not for TNT set off by a blast)
     if (sound) { g.sounds.play('entity.tnt.primed', 1, 1, [x, by, z]); g.vibes.post('prime_fuse', x, by + 0.5, z, this.target(owner)); }
@@ -734,7 +752,7 @@ export class Projectiles {
   // ---------------- thrown potions
   /** Projectile.spawnProjectileUsingShoot: a splash potion from just below a mob's eyes */
   throwPotion(owner: Mob, potion: string, dx: number, dy: number, dz: number, pow: number, uncertainty: number) {
-    const t: Thrown = { id: this.nextId++, x: owner.x, y: owner.eyeY - 0.1, z: owner.z, ox: owner.x, oy: owner.eyeY - 0.1, oz: owner.z, vx: 0, vy: 0, vz: 0, item: 'splash_potion', potion, owner, leftOwner: false, dead: false, tickCount: 0 };
+    const t: Thrown = { id: this.nextId++, x: owner.x, y: owner.eyeY - 0.10000000149011612, z: owner.z, ox: owner.x, oy: owner.eyeY - 0.10000000149011612, oz: owner.z, vx: 0, vy: 0, vz: 0, item: 'splash_potion', potion, owner, leftOwner: false, dead: false, tickCount: 0 };
     const l = Math.hypot(dx, dy, dz), n = l < 1.0e-5 ? 0 : 1 / l, u = 0.0172275 * uncertainty;
     t.vx = (dx * n + triangle(0, u)) * pow; t.vy = (dy * n + triangle(0, u)) * pow; t.vz = (dz * n + triangle(0, u)) * pow;
     this.thrown.push(t);
@@ -770,19 +788,29 @@ export class Projectiles {
   private landThrown(t: Thrown, target: Target | null, margin: number, ox: number, oy: number, oz: number) {
     const g = this.game, sv = g.survival, R = Math.random, by = this.target(t.owner), src: HurtSource = { by: (by as Mob) ?? undefined, x: t.x, y: t.y, z: t.z };
     const gauss = () => { let u = 0; while (u === 0) u = R(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * R()); };
-    // the blow of a snowball, an egg or a pearl: nothing (three for a blaze from a snowball), but a knock and a flinch
+    // the blow of a snowball, an egg or a pearl: nothing (three for a blaze from a snowball), but a knock and a flinch;
+    // (26.4: ThrowableBallProjectile, the ball itself is the weapon: a snowball knocks a player back even for nothing)
     const hitWith = (dmg: number) => {
       if (!target) return;
       // an end crystal goes up whatever hits it; a dragon's part passes the blow on
       const pt = target as PartTarget;
       if (pt.crystal) { g.endFight.hurt(pt.crystal, t.owner === 'player' ? 'player' : (t.owner as Mob | null)); return; }
       if (pt.dragonPart) { pt.dragonPart.dragon.hitPart = pt.dragonPart; pt.dragonPart.dragon.hurt('thrown', dmg, src); return; }
-      if (target === g.mobs.world.player) sv.hurt('thrown', dmg, src); else (target as Mob).hurt('thrown', target && (target as Mob).def?.type === 'blaze' && t.item === 'snowball' ? 3 : dmg, src);
+      // (the thrown thing as the direct entity of the blow: what the advancements look at, an ice ball killing a frostbite)
+      const wsrc: HurtSource = { ...src, direct: t.item.endsWith('egg') ? 'egg' : t.item, weapon: t.item === 'snowball' || t.item === 'ice_ball' ? t.item : undefined };
+      if (target === g.mobs.world.player) sv.hurt('thrown', dmg, wsrc); else (target as Mob).hurt('thrown', target && (target as Mob).def?.type === 'blaze' && t.item === 'snowball' ? 3 : dmg, wsrc);
     };
     switch (t.item) {
       case 'splash_potion': this.splash(t, margin); return;
       case 'lingering_potion': this.linger(t); return;
       case 'snowball': hitWith(0); for (let i = 0; i < 8; i++) g.effects.item('snowball', t.x, t.y, t.z, 0, 0, 0); return;
+      // IceBall (26.4): a point and a third for its speed, rounded up; crumbs of ice and the sound of it breaking
+      case 'ice_ball': {
+        hitWith(Math.ceil(Math.min(Math.max(Math.fround(Math.fround(Math.hypot(t.vx, t.vy, t.vz)) * Math.fround(1.3)), 0), 2.1474836e9)));
+        for (let i = 0; i < 8; i++) g.effects.item('ice_ball', t.x, t.y, t.z, 0, 0, 0);
+        g.sounds.play('entity.ice_ball.break', 0.5, 0.4 / (Math.fround(R()) * 0.4 + 0.8), [t.x, t.y, t.z], 'neutral');
+        return;
+      }
       case 'egg': case 'blue_egg': case 'brown_egg': {
         hitWith(0);
         // ThrownEgg.onHit: one time in eight a chick hatches, one time in 32 of those four of them
@@ -920,10 +948,25 @@ export class Projectiles {
     this.fireballs.push(b); return b;
   }
   /** WindChargeItem.asProjectile from a dispenser: a block out of its middle, about a block a tick along the facing, a little off */
-  dispenseWindCharge(x: number, y: number, z: number, dx: number, dy: number, dz: number): Fireball {
-    const r = this.game.sim.random, tri = (mode: number) => mode + 0.11485 * (r.nextDouble() - r.nextDouble());
+  dispenseWindCharge(x: number, y: number, z: number, dx: number, dy: number, dz: number, pow = 1, uncertainty = 6.6666665): Fireball {
+    // WindChargeItem.asProjectile: pointed a little off the facing (the level's random), then shot (Projectile.shoot: the
+    // charge's own random) along the facing
+    const r = this.game.sim.random, w = f(0.11485), tri = (mode: number) => mode + w * (r.nextDouble() - r.nextDouble());
     const b: Fireball = { id: this.nextId++, x, y, z, ox: x, oy: y, oz: z, vx: tri(dx), vy: tri(dy), vz: tri(dz), small: false, power: 1.2, accel: 0, owner: null, leftOwner: true, dead: false, tickCount: 0, wind: true };
+    this.shootHurting(b, dx, dy, dz, pow, uncertainty);
     this.fireballs.push(b); return b;
+  }
+  /** FireChargeItem.asProjectile: a small fireball pointed a little off the facing (the level's random), then shot along it */
+  dispenseFireCharge(x: number, y: number, z: number, dx: number, dy: number, dz: number, pow = 1, uncertainty = 6.6666665): Fireball {
+    const r = this.game.sim.random, w = f(0.11485), tri = (mode: number) => mode + w * (r.nextDouble() - r.nextDouble());
+    const b = this.shootFireball(null, x, y, z, tri(dx), tri(dy), tri(dz), true); b.leftOwner = true;
+    this.shootHurting(b, dx, dy, dz, pow, uncertainty);
+    return b;
+  }
+  /** Projectile.shoot for a fireball or a wind charge: along the direction, off by the uncertainty, at the power */
+  private shootHurting(b: Fireball, dx: number, dy: number, dz: number, pow: number, uncertainty: number) {
+    const l = Math.hypot(dx, dy, dz), n = l < f(1.0e-5) ? 0 : 1 / l, u = 0.0172275 * uncertainty, p = f(pow);
+    b.vx = (dx * n + triangle(0, u)) * p; b.vy = (dy * n + triangle(0, u)) * p; b.vz = (dz * n + triangle(0, u)) * p;
   }
   /**
    * new BreezeWindCharge(breeze) shot by Projectile.spawnProjectileUsingShoot: from its firing height along a direction at the
@@ -1044,8 +1087,15 @@ export class Projectiles {
     b.ox = b.x; b.oy = b.y; b.oz = b.z;
     // a fireball whose mob is gone, or that flies into unloaded land, is gone too
     if ((b.owner && b.owner !== 'player' && b.owner.removed) || !w.isLoaded(Math.floor(b.x), Math.floor(b.z))) { b.dead = true; return; }
-    // AbstractWindCharge.tick: thirty blocks over the top of the world it bursts
-    if (b.wind && Math.floor(b.y) > w.buildTop - 1 + 30) { this.windBurst(b, b.x, b.y, b.z); return; }
+    // AbstractHurtingProjectile.killIfTooHigh (26.4, for all of them): thirty blocks over the top of the world it ends
+    // (killFromHeight): a wind charge bursts, a large fireball and a wither skull go off where they are, the rest are gone
+    if (Math.floor(b.y) > w.buildTop - 1 + 30) {
+      if (b.wind) { this.windBurst(b, b.x, b.y, b.z); return; }
+      const by = this.target(b.owner);
+      if (b.skull) g.mobs.explode({ x: b.x, y: b.y, z: b.z, radius: 1, kind: 'mob', source: null, owner: by ?? null, maxResistance: b.skull.dangerous ? 0.8 : undefined, witherSkull: true });
+      else if (!b.small && !b.dragon) g.mobs.explode({ x: b.x, y: b.y, z: b.z, radius: b.power, kind: 'mob', source: null, owner: by, fire: g.rules.mobGriefing !== false });
+      b.dead = true; return;
+    }
     // applyInertia: faster along its way by the acceleration power, then slowed by the air (or more by water, with bubbles;
     // a wind charge keeps its speed in both)
     // (WitherSkull.getInertia: a blue skull slows down quickly)
@@ -1093,7 +1143,7 @@ export class Projectiles {
         b.accel *= 0.5; b.vx = rp.vx; b.vy = rp.vy; b.vz = rp.vz; b.deflectedBy = rp.deflectedBy;
         if (sk) { sk.yRot = rp.yRot!; sk.yRotO = rp.yRotO!; }
       }
-    } else if (best || hit) { if (!best && hit) this.blockHit(b.owner, hit.bx, hit.by, hit.bz, hit.face, hit.y - hit.by); if (b.dragon) this.dragonBurst(b); else if (b.wind) this.windHit(b, best, best ? null : hit); else if (b.skull) this.skullHit(b, best); else this.fireballHit(b, best, best ? null : hit); this.landEvent(b, best ? null : hit); }
+    } else if (best || hit) { if (!best && hit) this.blockHit(b.owner, hit.bx, hit.by, hit.bz, hit.face, hit.y - hit.by, false, false, b.dragon ? 'dragon_fireball' : b.wind ? (b.breeze ? 'breeze_wind_charge' : 'wind_charge') : b.skull ? 'wither_skull' : b.small ? 'small_fireball' : 'fireball'); if (b.dragon) this.dragonBurst(b); else if (b.wind) this.windHit(b, best, best ? null : hit); else if (b.skull) this.skullHit(b, best); else this.fireballHit(b, best, best ? null : hit); this.landEvent(b, best ? null : hit); }
     // createParticleTrail (DragonFireball.getTrailParticle: dragon's breath; a wind charge leaves none)
     if (!b.dead && !b.wind) { if (b.dragon) g.effects.spawn('dragon_breath', b.x, b.y + 0.5, b.z, 0, 0, 0, undefined, 1); else g.effects.spawn('smoke', b.x, b.y + 0.5, b.z); }
     if (b.y < w.minY - 128) b.dead = true;
@@ -1224,7 +1274,7 @@ export class Projectiles {
       if (isPlayer ? g.survival.hurt('mob_projectile', 4, src) : (target as Mob).hurt('mob_projectile', 4, src)) g.mobs.world.giveEffect(target, { id: 'levitation', amp: 0, dur: 200 });
       this.destroyBullet(u); return;
     } else if (hit) {
-      this.blockHit(u.owner ?? null, hit.bx, hit.by, hit.bz, hit.face, hit.y - hit.by);
+      this.blockHit(u.owner ?? null, hit.bx, hit.by, hit.bz, hit.face, hit.y - hit.by, false, false, 'shulker_bullet');
       // onHitBlock: two puffs of an explosion and the sound
       for (let i = 0; i < 2; i++) g.effects.spawn('explosion', u.x + gaussian() * 0.2, u.y + gaussian() * 0.2, u.z + gaussian() * 0.2, 0, 0, 0);
       g.sounds.play('entity.shulker_bullet.hit', 1, 1, [u.x, u.y, u.z]);
@@ -1279,9 +1329,9 @@ export class Projectiles {
   /** a rocket a mob sends up (CelebrateVillagersSurvivedRaid: villagers cheering a raid's end) */
   mobRocket(item: ItemStack, x: number, y: number, z: number) { this.newRocket(x, y, z, item, null); }
   /** FireworkRocketItem.asProjectile for a dispenser: shot at an angle, at half speed, from just outside the dispenser's face */
-  dispenseRocket(item: ItemStack, x: number, y: number, z: number, dx: number, dy: number, dz: number) {
+  dispenseRocket(item: ItemStack, x: number, y: number, z: number, dx: number, dy: number, dz: number, pow = 0.5, uncertainty = 1) {
     const r = this.newRocket(x, y, z, item, null, true); r.leftOwner = true;
-    this.aimRocket(r, dx, dy, dz, 0.5, 1);
+    this.aimRocket(r, dx, dy, dz, pow, uncertainty);
   }
   private tickRocket(r: Rocket) {
     const g = this.game, R = Math.random;
@@ -1321,6 +1371,8 @@ export class Projectiles {
     if (this.deflects(target)) this.deflectOff(r, target);
     else if (target) { this.explodeRocket(r); return; }
     else if (hit) {
+      // (Projectile.onHitBlock: what the block makes of it, FireworkRocketEntity.onHitBlock)
+      this.blockHit(r.owner, hit.bx, hit.by, hit.bz, hit.face, hit.y - hit.by, false, false, 'firework_rocket');
       if (g.blocks.name(hit.state) === 'target') { const sig = g.sim.redstone.targetHit(hit.bx, hit.by, hit.bz, hit.x, hit.y, hit.z, hit.face, true); if (r.owner === 'player') { g.survival.stats.custom('target_hit'); g.advancements.targetHit(sig, { type: 'firework_rocket', x: r.x, y: r.y, z: r.z }); } }
       if (r.item.fireworks?.explosions.length) { this.explodeRocket(r); return; }
     }
@@ -1492,7 +1544,7 @@ export class Projectiles {
       const src: HurtSource = { by: t.owner as Mob, x: t.x, y: t.y, z: t.z };
       if (target === g.mobs.world.player) g.survival.hurt('spit', 1, src); else (target as Mob).hurt('spit', 1, src);
       t.dead = true; return;
-    } else if (hit) { this.blockHit(t.owner, hit.bx, hit.by, hit.bz, hit.face, hit.y - hit.by); t.dead = true; return; }
+    } else if (hit) { this.blockHit(t.owner, hit.bx, hit.by, hit.bz, hit.face, hit.y - hit.by, false, false, 'llama_spit'); t.dead = true; return; }
     // a block other than air in its box, or water: gone; else drag 0.99 and gravity 0.06
     const bx = Math.floor(ex), by = Math.floor(ey), bz = Math.floor(ez), st = w.getState(bx, by, bz);
     if ((st !== 0 && !(g.info.flags[st] & F.AIR)) || (g.info.fluid[st] & 3) === 1) { t.dead = true; return; }
@@ -1541,7 +1593,7 @@ export class Projectiles {
     if (this.deflects(best)) this.deflectOff(t, best);
     else if (best || hit) {
       if (!best && hit) {
-        this.blockHit(t.owner, hit.bx, hit.by, hit.bz, hit.face, hit.y - hit.by);
+        this.blockHit(t.owner, hit.bx, hit.by, hit.bz, hit.face, hit.y - hit.by, false, false, t.item.endsWith('egg') ? 'egg' : t.item);
         // TargetBlock.onProjectileHit: a snowball, an egg or a potion gives a short signal
         if (g.blocks.name(hit.state) === 'target') { const sig = g.sim.redstone.targetHit(hit.bx, hit.by, hit.bz, hit.x, hit.y, hit.z, hit.face, false); if (t.owner === 'player') { g.survival.stats.custom('target_hit'); g.advancements.targetHit(sig, { type: t.item, x: t.x, y: t.y, z: t.z }); } }
         // AbstractThrownPotion.onHitBlock: water puts out fire around the face it hit

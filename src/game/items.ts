@@ -27,8 +27,11 @@ export interface ItemStack { id: string; count: number; /** the damage component
   variant?: string;
   /** banner_patterns: the layers on a banner or a shield (pattern id and dye colour), base_color: a shield's banner colour */
   patterns?: BannerLayer[]; baseColor?: string;
-  /** item_name and rarity given to a stack (the ominous banner); tooltip_display: the components the tooltip leaves out */
-  itemName?: string; rarity?: string; hidden?: string[];
+  /**
+   * item_name and rarity given to a stack (the ominous banner); tooltip_display: the components the tooltip leaves out, no
+   * tooltip at all (hide_tooltip, but in the creative inventory's tabs), and long lines left whole (split_lines false, 26.4)
+   */
+  itemName?: string; rarity?: string; hidden?: string[]; hideTooltip?: boolean; noSplit?: boolean;
   /** ominous_bottle_amplifier: the level of Bad Omen an ominous bottle gives (0 to 4) */
   omen?: number;
   /** bees: the bees a hive item carries (BeehiveBlockEntity.Occupant); block_state: properties the placed block takes */
@@ -60,6 +63,7 @@ const sameMap = (a?: Record<string, number>, b?: Record<string, number>) => {
 export interface GameData {
   itemTags: Record<string, string[]>; loot: Record<string, any>; predicates: Record<string, any>; recipes: Record<string, any>;
   /** block_transformer data: what hoes, shovels and axes do to blocks */ transformers?: Record<string, any[]>;
+  /** (26.4) dispense_behavior data: the behaviours a dispenser tries in turn for the items that name each list */ dispenseBehaviors?: Record<string, any[]>;
   /** named number providers (fuel burn times, composter chances) */ numbers?: Record<string, any>;
   /** entity type tags (absent in data built by older tools) */ entityTags?: Record<string, string[]>;
   /** jukebox songs by id: sound event, length in seconds, comparator output, translation key of the title */ jukeboxSongs?: Record<string, { sound: string; length: number; comparator: number; name: string }>;
@@ -92,7 +96,7 @@ export class Items {
     && JSON.stringify(a.charged) === JSON.stringify(b.charged) && JSON.stringify(a.fireworks) === JSON.stringify(b.fireworks) && JSON.stringify(a.explosion) === JSON.stringify(b.explosion) && !a.intangible === !b.intangible
     && a.trim?.material === b.trim?.material && a.trim?.pattern === b.trim?.pattern && a.variant === b.variant && JSON.stringify(a.container ?? null) === JSON.stringify(b.container ?? null)
     && JSON.stringify(a.patterns ?? null) === JSON.stringify(b.patterns ?? null) && a.baseColor === b.baseColor && a.itemName === b.itemName && a.rarity === b.rarity
-    && JSON.stringify(a.hidden ?? null) === JSON.stringify(b.hidden ?? null) && a.omen === b.omen && a.map === b.map && a.mapPost === b.mapPost && JSON.stringify(a.mapDecorations ?? null) === JSON.stringify(b.mapDecorations ?? null)
+    && JSON.stringify(a.hidden ?? null) === JSON.stringify(b.hidden ?? null) && !a.hideTooltip === !b.hideTooltip && !a.noSplit === !b.noSplit && a.omen === b.omen && a.map === b.map && a.mapPost === b.mapPost && JSON.stringify(a.mapDecorations ?? null) === JSON.stringify(b.mapDecorations ?? null)
     && (a.instrument ?? this.data.get(a.id, 'instrument')) === (b.instrument ?? this.data.get(b.id, 'instrument'))
     && JSON.stringify(a.bees ?? this.data.get(a.id, 'bees') ?? null) === JSON.stringify(b.bees ?? this.data.get(b.id, 'bees') ?? null)
     && JSON.stringify(a.blockState ?? this.data.get(a.id, 'block_state') ?? null) === JSON.stringify(b.blockState ?? this.data.get(b.id, 'block_state') ?? null)
@@ -109,7 +113,7 @@ export class Items {
     if (s.trim) c.trim = { ...s.trim };
     if (s.container) c.container = s.container.map((x) => (x ? this.copy(x) : null));
     if (s.patterns) c.patterns = s.patterns.map((l) => ({ ...l })); if (s.baseColor) c.baseColor = s.baseColor; if (s.itemName) c.itemName = s.itemName; if (s.rarity) c.rarity = s.rarity;
-    if (s.hidden) c.hidden = s.hidden.slice(); if (s.omen !== undefined) c.omen = s.omen; if (s.instrument) c.instrument = s.instrument;
+    if (s.hidden) c.hidden = s.hidden.slice(); if (s.hideTooltip) c.hideTooltip = true; if (s.noSplit) c.noSplit = true; if (s.omen !== undefined) c.omen = s.omen; if (s.instrument) c.instrument = s.instrument;
     if (s.bees) c.bees = JSON.parse(JSON.stringify(s.bees)); if (s.blockState) c.blockState = { ...s.blockState };
     if (s.pot) c.pot = [...s.pot];
     if (s.map !== undefined) c.map = s.map; if (s.mapDecorations) c.mapDecorations = JSON.parse(JSON.stringify(s.mapDecorations)); if (s.mapPost) c.mapPost = s.mapPost;

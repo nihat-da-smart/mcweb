@@ -1,6 +1,6 @@
 // Port of the 26.x density function engine (float32 semantics, volume and point sampling paths,
 // cache cells, slice rewriting). Evaluation order matters for cache state, so it mirrors the game.
-import { f, lerpF, lerp3F, clampF, floorMod, floorDiv } from './num';
+import { f, lerpF, lerp3F, clampF, floorMod, floorDiv, cosT, toInt } from './num';
 import { Noise, NormalNoiseDef, NoiseParams, createSmearedFbm, smearedFbmRangeMax } from './noise';
 import type { RandomSource } from './random';
 import { SimplexNoise } from './biomeinfo';
@@ -129,7 +129,7 @@ export interface WorldgenData {
   density: Record<string, any>;
   noise: Record<string, NoiseParams>;
 }
-export interface CompileEnv { noise(name: string): Noise; noiseDef(name: string): NormalNoiseDef; randomFor(seedName: string): RandomSource; /** CompileContext.createEndIslandRandom */ endIslandRandom?(): RandomSource; }
+export interface CompileEnv { noise(name: string): Noise; noiseDef(name: string): NormalNoiseDef; randomFor(seedName: string): RandomSource; /** CompileContext.createEndIslandRandom */ endIslandRandom?(): RandomSource; /** CompileContext.verticalAnchors: the noise settings' bottom, height and sea level */ verticalAnchors?(): { minY: number; height: number; seaLevel: number }; }
 type Rule = (fn: DF) => DF;
 
 export abstract class DF {
@@ -376,12 +376,14 @@ class SplineS implements Sampler {
   private ev(s: SplineNode | number): number {
     if (typeof s === 'number') return s;
     const x = this.coordValue(s.coord), loc = s.loc, n = loc.length;
-    // Mth.binarySearch(0, n, i -> x < loc[i]) - 1
-    let from = 0, len = n;
-    while (len > 0) { const half = len >> 1, mid = from + half; if (x < loc[mid]) len = half; else { from = mid + 1; len -= half + 1; } }
-    const start = from - 1, last = n - 1;
-    if (start < 0) { const v = this.ev(s.vals[0]), d = s.der[0]; return d === 0 ? v : f(v + f(d * f(x - loc[0]))); }
-    if (start === last) { const v = this.ev(s.vals[last]), d = s.der[last]; return d === 0 ? v : f(v + f(d * f(x - loc[last]))); }
+    // CubicSpline.Multipoint.sample (26.4): NaN stays NaN, the ends extend linearly, else the first location above x
+    if (x !== x) return NaN;
+    const last = n - 1;
+    if (x <= loc[0]) { const v = this.ev(s.vals[0]), d = s.der[0]; return d === 0 ? v : f(v + f(d * f(x - loc[0]))); }
+    if (x >= loc[last]) { const v = this.ev(s.vals[last]), d = s.der[last]; return d === 0 ? v : f(v + f(d * f(x - loc[last]))); }
+    let i2 = 1;
+    while (i2 < n - 1 && !(x < loc[i2])) i2++;
+    const start = i2 - 1;
     const x1 = loc[start], x2 = loc[start + 1], dx = f(x2 - x1), t = f(f(x - x1) / dx);
     const d1 = s.der[start], d2 = s.der[start + 1];
     const y1 = this.ev(s.vals[start]), y2 = this.ev(s.vals[start + 1]), dy = f(y2 - y1);
@@ -421,70 +423,209 @@ class FindTopS implements Sampler {
     for (let z = 0; z < vol.sizeZ; z++) { const bz = vol.blockZ(z); for (let x = 0; x < vol.sizeX; x++) { out[i] = this.find(c, vol.blockX(x), bz, out[i]); i++; } }
   }
 }
-class InterpolatedS implements Sampler {
-  private invXz: number; private invY: number;
-  constructor(public input: Sampler, public cxz: number, public cy: number) { this.invXz = f(1 / cxz); this.invY = f(1 / cy); }
-  sampleValue(c: SamplerContext, x: number, y: number, z: number) {
-    const xi = floorMod(x, this.cxz), yi = floorMod(y, this.cy), zi = floorMod(z, this.cxz);
-    if (xi === 0 && yi === 0 && zi === 0) return this.input.sampleValue(c, x, y, z);
-    const vol = new Volume(2, 2, 2, x - xi, y - yi, z - zi, this.cxz, this.cy, this.cxz);
-    const b = acquire(8);
-    this.input.sampleVolume(c, b, vol);
-    const r = lerp3F(f(xi / this.cxz), f(yi / this.cy), f(zi / this.cxz), b[vol.index(0, 0, 0)], b[vol.index(1, 0, 0)], b[vol.index(0, 1, 0)], b[vol.index(1, 1, 0)],
-      b[vol.index(0, 0, 1)], b[vol.index(1, 0, 1)], b[vol.index(0, 1, 1)], b[vol.index(1, 1, 1)]);
-    release(b);
-    return r;
+// ---------------------------------------------------------------- samplers: upscale (26.4 UpscaleFunction, Upscaler, PolymorphicUpscaler)
+// modes: nearest_neighbor, interpolate_linear, interpolate_cosine, interpolate_cubic, b_spline_cubic
+const UP_MODES = ['nearest_neighbor', 'interpolate_linear', 'interpolate_cosine', 'interpolate_cubic', 'b_spline_cubic'];
+const UP_BEFORE = [0, 0, 0, 1, 1], UP_AFTER = [0, 1, 1, 2, 2], UP_EXACT = [true, true, true, true, false];
+const upCount = (m: number) => UP_BEFORE[m] + 1 + UP_AFTER[m];
+/** Upscaler.Coefficients.compute (float arithmetic; Ease.inOutSine reads Mth.cos) */
+function upCoefficients(m: number, a: number): Float32Array {
+  if (m === 0) return Float32Array.of(1);
+  if (m === 2) a = f(f(-f(cosT(f(f(Math.PI) * a)) - 1)) / 2);
+  if (m === 1 || m === 2) return Float32Array.of(f(1 - a), a);
+  const sq = f(a * a), cu = f(sq * a);
+  if (m === 3) return Float32Array.of(f(f(f(-0.5 * cu) + sq) - f(0.5 * a)), f(f(f(1.5 * cu) - f(2.5 * sq)) + 1), f(f(f(-1.5 * cu) + f(2 * sq)) + f(0.5 * a)), f(f(0.5 * cu) - f(0.5 * sq)));
+  const b = f(1 - a), bc = f(f(b * b) * b);
+  return Float32Array.of(f(bc / 6), f(f(f(f(3 * cu) - f(6 * sq)) + 4) / 6), f(f(f(f(f(-3 * cu) + f(3 * sq)) + f(3 * a)) + 1) / 6), f(cu / 6));
+}
+const upMultiply = (c: Float32Array, s: Float32Array | number[], i: number, st: number): number =>
+  c.length === 1 ? s[i] : c.length === 2 ? f(f(c[0] * s[i]) + f(c[1] * s[i + st])) : f(f(f(f(c[0] * s[i]) + f(c[1] * s[i + st])) + f(c[2] * s[i + 2 * st])) + f(c[3] * s[i + 3 * st]));
+const upTable = (cell: number, m: number) => Array.from({ length: cell }, (_v, i) => upCoefficients(m, f(i / cell)));
+/** Upscaler.AxisPlan */
+interface AxisPlan { mode: number; exact: boolean; count: number; minBlock: number; step: number; cells: number; minOut: number; cell: number; }
+/** UpscaleFunction.Axis.planUpsample: how an output axis maps onto cells, or null when the steps do not line up */
+function planUpsample(mode: number, cellSize: number, outMin: number, outSize: number, outStep: number): AxisPlan | null {
+  if (outSize === 1) outStep = cellSize;
+  const outMax = outMin + (outSize - 1) * outStep;
+  const minAligned = outMin % cellSize === 0, maxAligned = outMax % cellSize === 0, divides = outStep % cellSize === 0;
+  if (divides && minAligned && UP_EXACT[mode]) return { mode: 0, exact: true, count: outSize, minBlock: outMin, step: outStep, cells: outSize, minOut: 0, cell: 1 };
+  if (cellSize % outStep !== 0) return null;
+  const minCell = floorDiv(outMin, cellSize), maxCell = floorDiv(outMax, cellSize);
+  const minSample = minCell - UP_BEFORE[mode], maxSample = maxCell + Math.max(UP_AFTER[mode] - (UP_EXACT[mode] && maxAligned ? 1 : 0), 0);
+  const rel = minCell * cellSize - outMin;
+  let minOut: number, cellOut: number;
+  if (outStep !== 1 && outSize !== 1) { if (rel % outStep !== 0) return null; minOut = rel / outStep; cellOut = cellSize / outStep; }
+  else { minOut = rel; cellOut = cellSize; }
+  return { mode, exact: false, count: maxSample - minSample + 1, minBlock: minSample * cellSize, step: cellSize, cells: maxCell - minCell + 1, minOut, cell: cellOut };
+}
+/** PolymorphicUpscaler: the coefficient tables of one combination of modes and (output) cell sizes */
+class Upscaler {
+  cx: Float32Array[]; cy: Float32Array[]; cz: Float32Array[];
+  nx: number; ny: number; nz: number; strideX: number; strideZ: number; invY: number; invZ: number;
+  constructor(public mx: number, public my: number, public mz: number, public sx: number, public sy: number, public sz: number) {
+    this.nx = upCount(mx); this.ny = upCount(my); this.nz = upCount(mz);
+    this.strideZ = this.ny; this.strideX = this.nz * this.ny;
+    this.invY = f(1 / sy); this.invZ = f(1 / sz);
+    this.cx = upTable(sx, mx); this.cy = upTable(sy, my); this.cz = upTable(sz, mz);
   }
-  sampleVolume(c: SamplerContext, out: Float32Array, vol: Volume) {
-    if ((vol.stepX === this.cxz || vol.sizeX === 1) && (vol.stepY === this.cy || vol.sizeY === 1) && (vol.stepZ === this.cxz || vol.sizeZ === 1)
-      && floorMod(vol.minX, this.cxz) === 0 && floorMod(vol.minY, this.cy) === 0 && floorMod(vol.minZ, this.cxz) === 0) { this.input.sampleVolume(c, out, vol); return; }
-    if (vol.stepX === 1 && vol.stepY === 1 && vol.stepZ === 1) { this.blockStep(c, out, vol); return; }
-    const bv = new Volume(vol.sizeX * vol.stepX, vol.sizeY * vol.stepY, vol.sizeZ * vol.stepZ, vol.minX, vol.minY, vol.minZ, 1, 1, 1);
-    const bb = acquire(bv.size);
-    this.blockStep(c, bb, bv);
-    for (let z = 0; z < vol.sizeZ; z++) for (let x = 0; x < vol.sizeX; x++) for (let y = 0; y < vol.sizeY; y++)
-      out[vol.index(x, y, z)] = bb[bv.index(x * vol.stepX, y * vol.stepY, z * vol.stepZ)];
-    release(bb);
-  }
-  private blockStep(c: SamplerContext, out: Float32Array, vol: Volume) {
-    const cxz = this.cxz, cy = this.cy;
-    const minCX = floorDiv(vol.minX, cxz), minCY = floorDiv(vol.minY, cy), minCZ = floorDiv(vol.minZ, cxz);
-    const maxCX = floorDiv(vol.maxX(), cxz), maxCY = floorDiv(vol.maxY(), cy), maxCZ = floorDiv(vol.maxZ(), cxz);
-    const nX = maxCX - minCX + 1, nY = maxCY - minCY + 1, nZ = maxCZ - minCZ + 1;
-    const cv = new Volume(floorMod(vol.maxX(), cxz) === 0 ? nX : nX + 1, floorMod(vol.maxY(), cy) === 0 ? nY : nY + 1, floorMod(vol.maxZ(), cxz) === 0 ? nZ : nZ + 1,
-      minCX * cxz, minCY * cy, minCZ * cxz, cxz, cy, cxz);
-    const cb = acquire(cv.size);
-    this.input.sampleVolume(c, cb, cv);
-    const invXz = this.invXz, invY = this.invY;
-    for (let cz = 0; cz < nZ; cz++) {
-      const ncz = Math.min(cz + 1, cv.sizeZ - 1);
-      for (let cx = 0; cx < nX; cx++) {
-        const ncx = Math.min(cx + 1, cv.sizeX - 1);
-        let v000 = cb[cv.index(cx, 0, cz)], v100 = cb[cv.index(ncx, 0, cz)], v001 = cb[cv.index(cx, 0, ncz)], v101 = cb[cv.index(ncx, 0, ncz)];
-        for (let cyi = 0; cyi < nY; cyi++) {
-          const ncy = Math.min(cyi + 1, cv.sizeY - 1);
-          const v010 = cb[cv.index(cx, ncy, cz)], v110 = cb[cv.index(ncx, ncy, cz)], v011 = cb[cv.index(cx, ncy, ncz)], v111 = cb[cv.index(ncx, ncy, ncz)];
-          // fillCell
-          const ox = cv.blockX(cx) - vol.minX, oy = cv.blockY(cyi) - vol.minY, oz = cv.blockZ(cz) - vol.minZ;
-          const x0 = Math.max(0, -ox), y0 = Math.max(0, -oy), z0 = Math.max(0, -oz);
-          const x1 = Math.min(cxz, vol.sizeX - ox) - 1, y1 = Math.min(cy, vol.sizeY - oy) - 1, z1 = Math.min(cxz, vol.sizeZ - oz) - 1;
-          for (let z = z0; z <= z1; z++) {
-            const az = f(z * invXz);
-            const v00 = lerpF(az, v000, v001), v01 = lerpF(az, v010, v011), v10 = lerpF(az, v100, v101), v11 = lerpF(az, v110, v111);
-            for (let x = x0; x <= x1; x++) {
-              const ax = f(x * invXz);
-              const a0 = lerpF(ax, v00, v10), a1 = lerpF(ax, v01, v11);
-              const step = f(f(a1 - a0) * invY);
-              let value = f(a0 + f(step * y0));
-              let oi = vol.index(ox + x, oy + y0, oz + z);
-              for (let y = y0; y <= y1; y++) { out[oi++] = value; value = f(value + step); }
+  /** doUpscale: cell samples (cellVol) to the output volume, cell by cell (samples kept in the game's x, z, y order) */
+  upscale(px: AxisPlan, py: AxisPlan, pz: AxisPlan, out: Float32Array, vol: Volume, cells: Float32Array, cellVol: Volume) {
+    const samples = new Float32Array(this.nx * this.ny * this.nz), scrX = new Float32Array(this.strideX), scrZ = new Float32Array(this.strideZ);
+    const sX = this.strideX, sZ = this.strideZ;
+    for (let cz = 0; cz < pz.cells; cz++) {
+      const outZ = pz.minOut + cz * this.sz;
+      for (let cx = 0; cx < px.cells; cx++) {
+        const outX = px.minOut + cx * this.sx;
+        for (let ox = 0; ox < this.nx; ox++) {
+          const sxi = Math.min(cx + ox, cellVol.sizeX - 1);
+          for (let oz = 0; oz < this.nz; oz++) {
+            const szi = Math.min(cz + oz, cellVol.sizeZ - 1);
+            for (let oy = 0; oy < this.ny; oy++) samples[ox * sX + oy + oz * sZ] = cells[cellVol.index(sxi, Math.min(oy, cellVol.sizeY - 1), szi)];
+          }
+        }
+        this.fillCell(out, vol, outX, py.minOut, outZ, samples, scrX, scrZ);
+        for (let cy = 1; cy < py.cells; cy++) {
+          const outY = py.minOut + cy * this.sy, newOff = this.ny - 1, newY = Math.min(cy + newOff, cellVol.sizeY - 1);
+          for (let ox = 0; ox < this.nx; ox++) {
+            const sxi = Math.min(cx + ox, cellVol.sizeX - 1);
+            for (let oz = 0; oz < this.nz; oz++) {
+              const szi = Math.min(cz + oz, cellVol.sizeZ - 1), col = ox * sX + oz * sZ;
+              for (let oy = 1; oy < this.ny; oy++) samples[col + oy - 1] = samples[col + oy];
+              samples[col + newOff] = cells[cellVol.index(sxi, newY, szi)];
             }
           }
-          v000 = v010; v100 = v110; v001 = v011; v101 = v111;
+          this.fillCell(out, vol, outX, outY, outZ, samples, scrX, scrZ);
         }
       }
     }
+  }
+  private fillCell(out: Float32Array, vol: Volume, cox: number, coy: number, coz: number, samples: Float32Array, scrX: Float32Array, scrZ: Float32Array) {
+    const x0 = this.sx === 1 ? 0 : Math.max(0, -cox), y0 = this.sy === 1 ? 0 : Math.max(0, -coy), z0 = this.sz === 1 ? 0 : Math.max(0, -coz);
+    const x1 = this.sx === 1 ? 0 : Math.min(this.sx, vol.sizeX - cox) - 1, y1 = this.sy === 1 ? 0 : Math.min(this.sy, vol.sizeY - coy) - 1, z1 = this.sz === 1 ? 0 : Math.min(this.sz, vol.sizeZ - coz) - 1;
+    for (let x = x0; x <= x1; x++) {
+      const c = this.cx[x];
+      for (let i = 0; i < this.strideX; i++) scrX[i] = upMultiply(c, samples, i, this.strideX);
+      // fillCellZy
+      if (this.mz === 1 && this.my === 0) {
+        const v0 = scrX[0], step = f(f(scrX[1] - v0) * this.invZ);
+        for (let z = z0; z <= z1; z++) { scrZ[0] = f(v0 + f(step * z)); this.fillCellY(out, scrZ, y0, y1, vol.index(cox + x, coy + y0, coz + z)); }
+      } else {
+        for (let z = z0; z <= z1; z++) {
+          const cz = this.cz[z];
+          for (let i = 0; i < this.strideZ; i++) scrZ[i] = upMultiply(cz, scrX, i, this.strideZ);
+          this.fillCellY(out, scrZ, y0, y1, vol.index(cox + x, coy + y0, coz + z));
+        }
+      }
+    }
+  }
+  private fillCellY(out: Float32Array, s: Float32Array, y0: number, y1: number, oi: number) {
+    if (this.my === 0) { const v = s[0]; for (let y = y0; y <= y1; y++) out[oi++] = v; }
+    else if (this.my === 1) { const v0 = s[0], step = f(f(s[1] - v0) * this.invY); for (let y = y0; y <= y1; y++) out[oi++] = f(v0 + f(step * y)); }
+    else for (let y = y0; y <= y1; y++) out[oi++] = upMultiply(this.cy[y], s, 0, 1);
+  }
+  /** upscaleValue: one value from the samples of its cell (buffer in the game's x, z, y order) */
+  value(xi: number, yi: number, zi: number, buf: Float32Array): number {
+    const cx = this.cx[xi], sx = new Float32Array(this.strideX);
+    for (let i = 0; i < this.strideX; i++) sx[i] = upMultiply(cx, buf, i, this.strideX);
+    const cz = this.cz[zi], sz = new Float32Array(this.strideZ);
+    for (let i = 0; i < this.strideZ; i++) sz[i] = upMultiply(cz, sx, i, this.strideZ);
+    return upMultiply(this.cy[yi], sz, 0, 1);
+  }
+}
+/** Upscaler.Cache: one upscaler per combination */
+const upscalers = new Map<string, Upscaler>();
+function upscalerFor(mx: number, my: number, mz: number, sx: number, sy: number, sz: number): Upscaler {
+  const k = `${mx},${my},${mz},${sx},${sy},${sz}`;
+  let u = upscalers.get(k); if (!u) { u = new Upscaler(mx, my, mz, sx, sy, sz); upscalers.set(k, u); }
+  return u;
+}
+/** UpscaleFunction.Sampler */
+class UpscaleS implements Sampler {
+  private value: Upscaler;
+  constructor(public input: Sampler, public mx: number, public cx: number, public my: number, public cy: number, public mz: number, public cz: number) { this.value = upscalerFor(mx, my, mz, cx, cy, cz); }
+  sampleVolume(c: SamplerContext, out: Float32Array, vol: Volume) {
+    const px = planUpsample(this.mx, this.cx, vol.minX, vol.sizeX, vol.stepX), py = planUpsample(this.my, this.cy, vol.minY, vol.sizeY, vol.stepY), pz = planUpsample(this.mz, this.cz, vol.minZ, vol.sizeZ, vol.stepZ);
+    if (px && py && pz) { this.sampleAndUpscale(c, out, vol, px, py, pz); return; }
+    // sampleAndUpscaleFallback: every block of the span, then the wanted ones
+    const bv = new Volume((vol.sizeX - 1) * vol.stepX + 1, (vol.sizeY - 1) * vol.stepY + 1, (vol.sizeZ - 1) * vol.stepZ + 1, vol.minX, vol.minY, vol.minZ, 1, 1, 1);
+    const bb = acquire(bv.size);
+    this.sampleAndUpscale(c, bb, bv, planUpsample(this.mx, this.cx, bv.minX, bv.sizeX, 1)!, planUpsample(this.my, this.cy, bv.minY, bv.sizeY, 1)!, planUpsample(this.mz, this.cz, bv.minZ, bv.sizeZ, 1)!);
+    for (let x = 0; x < vol.sizeX; x++) for (let z = 0; z < vol.sizeZ; z++) for (let y = 0; y < vol.sizeY; y++) out[vol.index(x, y, z)] = bb[bv.index(x * vol.stepX, y * vol.stepY, z * vol.stepZ)];
+    release(bb);
+  }
+  private sampleAndUpscale(c: SamplerContext, out: Float32Array, vol: Volume, px: AxisPlan, py: AxisPlan, pz: AxisPlan) {
+    if (px.exact && py.exact && pz.exact) { this.input.sampleVolume(c, out, vol); return; }
+    const cv = new Volume(px.count, py.count, pz.count, px.minBlock, py.minBlock, pz.minBlock, px.step, py.step, pz.step), cb = acquire(cv.size);
+    this.input.sampleVolume(c, cb, cv);
+    upscalerFor(px.mode, py.mode, pz.mode, px.cell, py.cell, pz.cell).upscale(px, py, pz, out, vol, cb, cv);
     release(cb);
+  }
+  sampleValue(c: SamplerContext, x: number, y: number, z: number) {
+    const xi = floorMod(x, this.cx), yi = floorMod(y, this.cy), zi = floorMod(z, this.cz);
+    if (xi === 0 && UP_EXACT[this.mx] && yi === 0 && UP_EXACT[this.my] && zi === 0 && UP_EXACT[this.mz]) return this.input.sampleValue(c, x, y, z);
+    const nx = upCount(this.mx), ny = upCount(this.my), nz = upCount(this.mz);
+    const vol = new Volume(nx, ny, nz, x - xi - UP_BEFORE[this.mx] * this.cx, y - yi - UP_BEFORE[this.my] * this.cy, z - zi - UP_BEFORE[this.mz] * this.cz, this.cx, this.cy, this.cz);
+    const b = acquire(vol.size);
+    this.input.sampleVolume(c, b, vol);
+    // (into the game's buffer order: x, then z, then y)
+    const g = new Float32Array(vol.size);
+    for (let ix = 0; ix < nx; ix++) for (let iz = 0; iz < nz; iz++) for (let iy = 0; iy < ny; iy++) g[iy + (iz + ix * nz) * ny] = b[vol.index(ix, iy, iz)];
+    release(b);
+    return this.value.value(xi, yi, zi, g);
+  }
+}
+/** UpscaleFunction.NearestNeighborSampler */
+class NearestS implements Sampler {
+  constructor(public input: Sampler, public cx: number, public cy: number, public cz: number) {}
+  sampleVolume(c: SamplerContext, out: Float32Array, vol: Volume) {
+    const fits = (vol.sizeX === 1 || vol.stepX % this.cx === 0) && (vol.sizeY === 1 || vol.stepY % this.cy === 0) && (vol.sizeZ === 1 || vol.stepZ % this.cz === 0)
+      && floorMod(vol.minX, this.cx) === 0 && floorMod(vol.minY, this.cy) === 0 && floorMod(vol.minZ, this.cz) === 0;
+    if (fits) { this.input.sampleVolume(c, out, vol); return; }
+    const mcx = floorDiv(vol.minX, this.cx), mcy = floorDiv(vol.minY, this.cy), mcz = floorDiv(vol.minZ, this.cz);
+    const xX = floorDiv(vol.minX + (vol.sizeX - 1) * vol.stepX, this.cx), xY = floorDiv(vol.minY + (vol.sizeY - 1) * vol.stepY, this.cy), xZ = floorDiv(vol.minZ + (vol.sizeZ - 1) * vol.stepZ, this.cz);
+    const cv = new Volume(xX - mcx + 1, xY - mcy + 1, xZ - mcz + 1, mcx * this.cx, mcy * this.cy, mcz * this.cz, this.cx, this.cy, this.cz), cb = acquire(cv.size);
+    this.input.sampleVolume(c, cb, cv);
+    for (let x = 0; x < vol.sizeX; x++) for (let z = 0; z < vol.sizeZ; z++) for (let y = 0; y < vol.sizeY; y++)
+      out[vol.index(x, y, z)] = cb[cv.index(floorDiv(vol.blockX(x), this.cx) - mcx, floorDiv(vol.blockY(y), this.cy) - mcy, floorDiv(vol.blockZ(z), this.cz) - mcz)];
+    release(cb);
+  }
+  sampleValue(c: SamplerContext, x: number, y: number, z: number) { return this.input.sampleValue(c, floorDiv(x, this.cx) * this.cx, floorDiv(y, this.cy) * this.cy, floorDiv(z, this.cz) * this.cz); }
+}
+// ---------------------------------------------------------------- samplers: domain warp (26.4 DomainWarpFunction)
+/** DomainWarpFunction.shouldSampleNaively */
+function warpNaive(vol: Volume, sx: number, sy: number, sz: number): boolean {
+  const n = sx * sy * sz;
+  if (n > 9.223372036854776e18) return false;
+  return n > 2147483647 || n > vol.size * 16;
+}
+class WarpConstS implements Sampler {
+  constructor(public input: Sampler, public ox: number, public oy: number, public oz: number) {}
+  sampleVolume(c: SamplerContext, out: Float32Array, vol: Volume) { this.input.sampleVolume(c, out, new Volume(vol.sizeX, vol.sizeY, vol.sizeZ, vol.minX + this.ox, vol.minY + this.oy, vol.minZ + this.oz, vol.stepX, vol.stepY, vol.stepZ)); }
+  sampleValue(c: SamplerContext, x: number, y: number, z: number) { return this.input.sampleValue(c, x + this.ox, y + this.oy, z + this.oz); }
+}
+class WarpS implements Sampler {
+  /** `oy` null: the input does not depend on y (FlatXzSampler: it is read at y 0) */
+  constructor(public input: Sampler, public ox: Sampler, public oy: Sampler | null, public oz: Sampler) {}
+  sampleVolume(c: SamplerContext, out: Float32Array, vol: Volume) {
+    const n = vol.size, xs = new Int32Array(n), ys = new Int32Array(n), zs = new Int32Array(n);
+    let mnX = 2147483647, mnY = 2147483647, mnZ = 2147483647, mxX = -2147483648, mxY = -2147483648, mxZ = -2147483648;
+    this.ox.sampleVolume(c, out, vol);
+    for (let x = 0; x < vol.sizeX; x++) for (let z = 0; z < vol.sizeZ; z++) for (let y = 0; y < vol.sizeY; y++) { const i = vol.index(x, y, z), v = (vol.blockX(x) + toInt(out[i])) | 0; xs[i] = v; mnX = Math.min(v, mnX); mxX = Math.max(v, mxX); }
+    if (this.oy) {
+      this.oy.sampleVolume(c, out, vol);
+      for (let x = 0; x < vol.sizeX; x++) for (let z = 0; z < vol.sizeZ; z++) for (let y = 0; y < vol.sizeY; y++) { const i = vol.index(x, y, z), v = (vol.blockY(y) + toInt(out[i])) | 0; ys[i] = v; mnY = Math.min(v, mnY); mxY = Math.max(v, mxY); }
+    } else { mnY = 0; mxY = 0; }
+    this.oz.sampleVolume(c, out, vol);
+    for (let x = 0; x < vol.sizeX; x++) for (let z = 0; z < vol.sizeZ; z++) for (let y = 0; y < vol.sizeY; y++) { const i = vol.index(x, y, z), v = (vol.blockZ(z) + toInt(out[i])) | 0; zs[i] = v; mnZ = Math.min(v, mnZ); mxZ = Math.max(v, mxZ); }
+    if (warpNaive(vol, mxX - mnX + 1, mxY - mnY + 1, mxZ - mnZ + 1)) { for (let i = 0; i < n; i++) out[i] = this.input.sampleValue(c, xs[i], ys[i], zs[i]); return; }
+    const iv2 = new Volume(mxX - mnX + 1, mxY - mnY + 1, mxZ - mnZ + 1, mnX, mnY, mnZ), ib = acquire(iv2.size);
+    this.input.sampleVolume(c, ib, iv2);
+    for (let i = 0; i < n; i++) out[i] = ib[iv2.index(xs[i] - mnX, ys[i] - mnY, zs[i] - mnZ)];
+    release(ib);
+  }
+  sampleValue(c: SamplerContext, x: number, y: number, z: number) {
+    const dx = toInt(this.ox.sampleValue(c, x, y, z)), dy = this.oy ? toInt(this.oy.sampleValue(c, x, y, z)) : 0, dz = toInt(this.oz.sampleValue(c, x, y, z));
+    return this.oy ? this.input.sampleValue(c, x + dx, y + dy, z + dz) : this.input.sampleValue(c, x + dx, 0, z + dz);
   }
 }
 class SliceS implements Sampler {
@@ -578,15 +719,29 @@ class ShiftFn extends DF {
   }
 }
 const AXIS: Record<string, number> = { x: 0, y: 1, z: 2 };
+/** GradientFunction.Coordinate: a plain number, or a vertical anchor (26.4; y only) */
+type GradCoord = number | Record<string, number>;
+function resolveCoord(v: GradCoord, c: CompileEnv): number {
+  if (typeof v === 'number') return v;
+  const va = c.verticalAnchors?.() ?? { minY: -64, height: 384, seaLevel: 63 };
+  if ('absolute' in v) return v.absolute;
+  if ('above_bottom' in v) return va.minY + v.above_bottom;
+  if ('below_top' in v) return va.minY + va.height - 1 - v.below_top;
+  return va.seaLevel + (v.relative_to_sea_level ?? 0);
+}
 class Gradient extends DF {
   key: string;
-  constructor(public axis: string, public tiling: string, public from: number, public to: number, public fv: number, public tv: number) {
-    super(); this.fv = f(fv); this.tv = f(tv); this.key = `grad(${axis},${tiling},${from},${to},${this.fv},${this.tv})`;
+  constructor(public axis: string, public tiling: string, public from: GradCoord, public to: GradCoord, public fv: number, public tv: number) {
+    super(); this.fv = f(fv); this.tv = f(tv); this.key = `grad(${axis},${tiling},${JSON.stringify(from)},${JSON.stringify(to)},${this.fv},${this.tv})`;
   }
   axes() { return 1 << AXIS[this.axis]; }
   range() { return encapsF(this.fv, this.tv); }
   rewrite() { return this; }
-  compile() { return new GradientS(AXIS[this.axis], this.tiling, this.from, this.to, this.fv, this.tv); }
+  compile(c: CompileEnv) {
+    const from = resolveCoord(this.from, c); let to = resolveCoord(this.to, c);
+    if (from === to) to = from + 1;
+    return new GradientS(AXIS[this.axis], this.tiling, from, to, this.fv, this.tv);
+  }
 }
 class Binary extends DF {
   key: string;
@@ -734,12 +889,35 @@ class Wrap extends DF { // blend_density (no blending support): passthrough with
   rewrite(rule: Rule) { const a = rule(this.input); return a === this.input ? this : new Wrap(a); }
   compile(c: CompileEnv) { return this.input.compile(c); }
 }
-class Interpolated extends DF {
+class Upscale extends DF {
   key: string;
-  constructor(public input: DF, public cxz: number, public cy: number) { super(); this.key = `interp(${input.key},${cxz},${cy})`; }
-  axes() { return this.input.axes(); } range() { return this.input.range(); }
-  rewrite(rule: Rule) { const a = rule(this.input); return a === this.input ? this : new Interpolated(a, this.cxz, this.cy); }
-  compile(c: CompileEnv) { return new InterpolatedS(this.input.compile(c), this.cxz, this.cy); }
+  constructor(public input: DF, public mx: number, public cx: number, public my: number, public cy: number, public mz: number, public cz: number) { super(); this.key = `upscale(${input.key},${mx},${cx},${my},${cy},${mz},${cz})`; }
+  axes() { return this.input.axes(); }
+  /** UpscaleFunction.range: each axis widens the range by its coefficients (z, then x, then y) */
+  range() { let r = this.input.range(); r = upRange(r, this.cz, this.mz); r = upRange(r, this.cx, this.mx); return upRange(r, this.cy, this.my); }
+  rewrite(rule: Rule) { const a = rule(this.input); return a === this.input ? this : new Upscale(a, this.mx, this.cx, this.my, this.cy, this.mz, this.cz); }
+  compile(c: CompileEnv): Sampler {
+    const input = this.input.compile(c);
+    if (this.mx === 0 && this.my === 0 && this.mz === 0) return new NearestS(input, this.cx, this.cy, this.cz);
+    return new UpscaleS(input, this.mx, this.cx, this.my, this.cy, this.mz, this.cz);
+  }
+}
+/** Upscaler.Coefficients.modifyRange over the whole table */
+function upRange(input: Interval, cell: number, mode: number): Interval {
+  return encaps(upTable(cell, mode).map((co) => { let sum = exact(0); for (const v of co) sum = I.add(sum, I.mul(exact(v), input)); return sum; }));
+}
+class DomainWarp extends DF {
+  key: string;
+  constructor(public input: DF, public ox: DF, public oy: DF, public oz: DF) { super(); this.key = `warp(${input.key},${ox.key},${oy.key},${oz.key})`; }
+  axes() { return this.input.axes() | this.ox.axes() | this.oy.axes() | this.oz.axes(); }
+  range() { return this.input.range(); }
+  rewrite(rule: Rule) { const a = rule(this.input), b = rule(this.ox), c = rule(this.oy), d = rule(this.oz); return a === this.input && b === this.ox && c === this.oy && d === this.oz ? this : new DomainWarp(a, b, c, d); }
+  compile(c: CompileEnv): Sampler {
+    const input = this.input.compile(c);
+    if (this.ox instanceof Const && this.oy instanceof Const && this.oz instanceof Const) return new WarpConstS(input, toInt(this.ox.v), toInt(this.oy.v), toInt(this.oz.v));
+    const ox = this.ox.compile(c), oz = this.oz.compile(c);
+    return (this.input.axes() & 2) === 0 ? new WarpS(input, ox, null, oz) : new WarpS(input, ox, this.oy.compile(c), oz);
+  }
 }
 class Cache extends DF {
   key: string;
@@ -887,7 +1065,8 @@ export class DensityCompiler {
       case 'spline': return new Spline(this.decodeSpline(n.spline));
       case 'find_top_surface': return new FindTop(d('density'), d('upper_bound'), n.lower_bound, n.cell_height);
       case 'blend_density': return new Wrap(d('input'));
-      case 'interpolated': return new Interpolated(d('input'), n.cell_size_xz, n.cell_size_y);
+      case 'upscale': { const m = (a: any) => UP_MODES.indexOf(strip(a.mode)); return new Upscale(d('input'), m(n.x), n.x.cell_size, m(n.y), n.y.cell_size, m(n.z), n.z.cell_size); }
+      case 'domain_warp': return new DomainWarp(d('input'), n.offset_x !== undefined ? d('offset_x') : new Const(0), n.offset_y !== undefined ? d('offset_y') : new Const(0), n.offset_z !== undefined ? d('offset_z') : new Const(0));
       case 'cache': return new Cache(d('input'));
       case 'slice': return new Slice(n.axis, n.coordinate, d('input'));
       case 'old_blended_noise': return new OldBlended(n.xz_scale, n.y_scale, n.xz_factor, n.y_factor, n.smear_scale_multiplier);

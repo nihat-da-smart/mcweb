@@ -178,11 +178,11 @@ export class CopperGolem extends BrainMob {
   }
   /** CopperGolem.playStepSound: the steps of its stage, at full volume */
   protected playStepSound() { this.playSound(`entity.${LEVEL[this.weather]}.step`, 1, 1); }
-  /** CopperGolem.thunderHit: once for each bolt it is cleaned a stage */
+  /** CopperGolem.thunderHit: once for each bolt it is cleaned a stage (26.4: not a waxed one) */
   thunderHit(bolt: unknown) {
     if (bolt === this.lastBolt) return;
     this.lastBolt = bolt;
-    if (this.weather > 0) { this.nextWeather = UNSET; this.weather = this.weather - 1; }
+    if (this.weather > 0 && !this.waxed) { this.nextWeather = UNSET; this.weather = this.weather - 1; }
   }
   /** Shearable.readyForShearing: a poppy (shearable_from_copper_golem) on the antenna */
   readyForShearing(): boolean { const a = this.antenna; return !!a && this.world.inTag(a.id, 'shearable_from_copper_golem'); }

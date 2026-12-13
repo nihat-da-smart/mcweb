@@ -68,8 +68,6 @@ export abstract class AbstractNautilus extends BrainMob {
   /** removeWhenFarAway, but a tame one stays (requiresCustomPersistence) */
   despawns(): boolean { return !this.tame && !this.data.persistent; }
   walkTargetValue(): number { return 0; }
-  /** canBeAffected: never poisoned */
-  canBeAffected(id: string): boolean { return id !== 'poison' && super.canBeAffected(id); }
 
   // ---------------- riding
   /** PlayerRideableJumping.canJump and getJumpCooldown */

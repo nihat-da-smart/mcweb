@@ -64,6 +64,8 @@ export class RemoteWorld {
       case 'geyser': case 'geyser_plume': fx.spawn(p.type, x, y, z, xa, ya, za, undefined, p.water ?? 1, mode); return;
       case 'geyser_base': case 'geyser_poof': fx.spawn(p.type, x, y, z, xa, ya, za, undefined, p.water ?? 1, mode); return;
       case 'dragon_breath': fx.spawn(p.type, x, y, z, xa, ya, za, undefined, p.power ?? 1, mode); return;
+      case 'current_down': fx.spawn(p.type, x, y, z, xa, ya, za, undefined, p.power ?? 0.5, mode); return;
+      case 'bubble_column_up': fx.spawn(p.type, x, y, z, xa, ya, za, undefined, p.power ?? 0, mode); return;
       case 'vibration': return;
       default: fx.spawn(p.type, x, y, z, xa, ya, za, undefined, 1, mode);
     }
@@ -83,12 +85,12 @@ export class RemoteWorld {
   }
   /** ClientboundExplodePacket: the sound and the big puff, the bits of blocks about, and the push it gives the player */
   explode(r: Reader) {
-    const x = r.f64(), y = r.f64(), z = r.f64(), radius = r.f32(), blocks = r.i32(), push = r.opt(() => [r.f64(), r.f64(), r.f64()]);
-    const big = readParticle(r, this.s.ctx), snd = this.sound(r);
+    // (26.4: the particle and the sound may be left out, and the player's push comes as add_entity_motion)
+    const x = r.f64(), y = r.f64(), z = r.f64(), radius = r.f32(), blocks = r.i32();
+    const big = r.opt(() => readParticle(r, this.s.ctx)), snd = r.opt(() => this.sound(r));
     const bits = r.list(() => { const p = readParticle(r, this.s.ctx), scaling = r.f32(), speed = r.f32(); return { p, scaling, speed, weight: r.varInt() }; });
-    const playSound = r.bool();
-    if (playSound) this.g.sounds.play(snd, 4, (1 + (Math.random() - Math.random()) * 0.2) * 0.7, [x, y, z], 'block');
-    this.particle(big, x, y, z, 1, 0, 0);
+    if (snd) this.g.sounds.play(snd, 4, (1 + (Math.random() - Math.random()) * 0.2) * 0.7, [x, y, z], 'block');
+    if (big) this.particle(big, x, y, z, 1, 0, 0);
     // ClientLevel.trackExplosionEffects: a few of the weighted particles around, more for a bigger blast
     const total = bits.reduce((a, b) => a + b.weight, 0);
     if (total > 0) for (let i = 0; i < Math.min(blocks, 100); i++) {
@@ -97,7 +99,6 @@ export class RemoteWorld {
       const sp = b.speed * (0.5 / (d / radius + 0.1)) * (Math.random() * Math.random() + 0.3);
       this.particle(b.p, x + ox * b.scaling, y + oy * b.scaling, z + oz * b.scaling, (ox / d) * sp, (oy / d) * sp, (oz / d) * sp);
     }
-    if (push) { const p = this.g.player; p.vx += push[0]; p.vy += push[1]; p.vz += push[2]; }
   }
   /** ClientboundBlockDestructionPacket: the cracks another digger makes (10 or more, or less than nothing: gone) */
   destruction(r: Reader) {

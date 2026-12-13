@@ -12,7 +12,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 
-const VERSION = '26.3';
+const VERSION = '26.4';
 const args = process.argv.slice(2), version = args.find((a) => !a.startsWith('--')) ?? VERSION, runSetup = args.includes('--setup');
 const root = process.cwd(), cache = path.join(root, '.cache'), gameDir = path.join(cache, 'game', version), assetsDir = path.join(cache, 'game', 'assets'), jdkDir = path.join(cache, 'jdk');
 // (the hosts can be pointed elsewhere, for a mirror or a test)

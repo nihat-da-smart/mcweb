@@ -115,12 +115,15 @@ function setItems(c: Cmd, kind: 'entity' | 'block', op: string, items: (ItemStac
   if (picked.n === 0) throw arg.name !== null ? c.fail('commands.item.target.no_such_slot', arg.name) : c.fail('commands.item.target.no_such_slot.unnamed');
   return a.replaced(t, known);
 }
-/** ItemCommands.getItems: copies of what the source slots hold (empty ones too), through the modifier if there is one */
-function sourceItems(c: Cmd, kind: 'entity' | 'block', withModifier: boolean): (ItemStack | null)[] {
+/**
+ * ItemCommands.getItems: copies of what the source slots hold (empty ones too), through the modifier if there is one; no
+ * slots at all is an error, except (26.4) for override
+ */
+function sourceItems(c: Cmd, kind: 'entity' | 'block', withModifier: boolean, requireSlots = true): (ItemStack | null)[] {
   const a = accessor(c, kind, 'source', false) as ItemAccessor<unknown>, arg = c.get<SlotSourceArg>('sourceSlots'), out: (ItemStack | null)[] = [];
   const mod = withModifier ? modifierOf(c, 'modifier') : null;
   a.each((_t, of) => { for (const s of slotsOf(c, arg, of)) { const v = copyOf(c, s.get()); out.push(v && mod ? mod(v) : v); } });
-  if (!out.length) throw arg.name !== null ? c.fail('commands.item.source.no_such_slot', arg.name) : c.fail('commands.item.source.no_such_slot.unnamed');
+  if (requireSlots && !out.length) throw arg.name !== null ? c.fail('commands.item.source.no_such_slot', arg.name) : c.fail('commands.item.source.no_such_slot.unnamed');
   return out;
 }
 for (const op of ['replace', 'fill', 'override']) for (const tk of ['entity', 'block'] as const) {
@@ -129,17 +132,18 @@ for (const op of ['replace', 'fill', 'override']) for (const tk of ['entity', 'b
   command(`${base} with item`, (c) => { const st = stackFromArg(c.get<ItemArg>('item'), 1); return setItems(c, tk, op, [st.id === 'air' ? null : st], st); });
   command(`${base} with item count`, (c) => { const st = stackFromArg(c.get<ItemArg>('item'), c.get<number>('count')); return setItems(c, tk, op, [st.id === 'air' || st.count <= 0 ? null : st], st); });
   for (const sk of ['entity', 'block'] as const) {
-    command(`${base} from ${sk} source sourceSlots`, (c) => { const items = sourceItems(c, sk, false); return setItems(c, tk, op, items, null); });
-    command(`${base} from ${sk} source sourceSlots modifier`, (c) => { const items = sourceItems(c, sk, true); return setItems(c, tk, op, items, null); });
+    command(`${base} from ${sk} source sourceSlots`, (c) => { const items = sourceItems(c, sk, false, op !== 'override'); return setItems(c, tk, op, items, null); });
+    command(`${base} from ${sk} source sourceSlots modifier`, (c) => { const items = sourceItems(c, sk, true, op !== 'override'); return setItems(c, tk, op, items, null); });
   }
 }
-// modify: the full slots changed by the modifier, each counted when it took the result
+// modify (26.4: every slot, an empty one too, TrackingSlotSelector and CountingModifier): each counted when it took the result
 for (const tk of ['entity', 'block'] as const) command(`item modify ${tk} target slots modifier`, (c) => {
   const a = accessor(c, tk, 'target', true) as ItemAccessor<unknown>, arg = c.get<SlotSourceArg>('slots'), mod = modifierOf(c, 'modifier'), t = new Tracker<unknown>();
   let picked = 0;
   a.each((target, of) => {
     let n = 0;
-    for (const s of slotsOf(c, arg, of)) { const v = s.get(); if (!v || v.count <= 0) continue; picked++; if (s.set(mod(v))) n++; }
+    // (what the modifier makes of an empty stack is an empty stack)
+    for (const s of slotsOf(c, arg, of)) { const v = s.get(); picked++; if (s.set(!v || v.count <= 0 ? null : mod(v))) n++; }
     t.track(target, n);
   });
   if (picked === 0) throw arg.name !== null ? c.fail('commands.item.target.no_such_slot', arg.name) : c.fail('commands.item.target.no_such_slot.unnamed');

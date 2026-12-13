@@ -12,6 +12,7 @@ import type { Gfx } from './gfx';
 import type { Game } from '../engine/game';
 import { pingServer, login, textOf, offlineUuid, TransferError, clientInfoOf, type ServerStatus, type Cookies, type LoginHooks, type Configured } from '../net/proto';
 import { PROTOCOL_VERSION } from '../net/packets';
+import { parseAddress, type ServerAddress } from '../net/address';
 import { RemoteSession, loadNetData, type ServerRef } from '../net/session';
 import { renderText } from '../game/cmd/text';
 
@@ -27,15 +28,6 @@ function saveSingleServer(d: ServerData) {
 }
 /** the name to log in with on servers in offline mode (there is no account here) */
 export function username(): string { try { const n = localStorage.getItem(NAME_KEY); if (n && /^[A-Za-z0-9_]{3,16}$/.test(n)) return n; } catch { /* none */ } return 'Player'; }
-/** ServerAddress.parseString: a host and an optional port ([ipv6]:port too); 0 for none (the bridge looks up the SRV record) */
-export function parseAddress(s: string): { host: string; port: number } | null {
-  s = s.trim(); if (!s) return null;
-  let host = s, port = 0;
-  const m6 = /^\[([^\]]+)\](?::(\d+))?$/.exec(s);
-  if (m6) { host = m6[1]; port = m6[2] ? Number(m6[2]) : 0; }
-  else { const i = s.lastIndexOf(':'); if (i > 0 && s.indexOf(':') === i) { host = s.slice(0, i); port = Number(s.slice(i + 1)); if (!Number.isInteger(port) || port <= 0 || port > 65535) return null; } }
-  return host ? { host: host.toLowerCase(), port } : null;
-}
 const tr = (g: Game, k: string, ...a: (string | number)[]) => g.uiAssets.tr(k, ...a);
 const comp = (g: Game, c: unknown) => { try { return renderText(c, { source: null, tr: (k, ...a) => g.uiAssets.tr(k, ...a) }); } catch { return textOf(c); } };
 
@@ -82,7 +74,7 @@ class ServerRow implements ListEntry {
     this.state = 'pinging';
     const a = parseAddress(this.data.ip);
     if (!a) { this.state = 'unreachable'; this.error = tr(this.screen.game, 'multiplayer.status.cannot_resolve'); return; }
-    void pingServer(a.host, a.port).then((s) => {
+    void pingServer(a).then((s) => {
       this.status = s; this.state = 'done';
       if (s.favicon) { const im = new Image(); im.onload = () => { this.icon = im; }; im.src = s.favicon; }
     }, (e) => { this.state = 'unreachable'; this.error = e instanceof Error ? e.message : String(e); });
@@ -268,8 +260,8 @@ export class DisconnectedScreen extends MpScreen {
 }
 
 /** ConnectScreen.startConnecting: the bridge, the login, the configuration, then the world (`transfer`: sent on by another server, its cookies along) */
-export async function connect(game: Game, parent: Screen | null, server: ServerData, transfer: { cookies: Cookies; address: string; chain?: { warnedInsecure: boolean } } | null = null) {
-  const a = parseAddress(transfer ? transfer.address : server.ip), cookies: Cookies = transfer ? transfer.cookies : new Map(), chain = transfer?.chain ?? { warnedInsecure: false };
+export async function connect(game: Game, parent: Screen | null, server: ServerData, transfer: { cookies: Cookies; address: ServerAddress; chain?: { warnedInsecure: boolean } } | null = null) {
+  const a = transfer ? transfer.address : parseAddress(server.ip), cookies: Cookies = transfer ? transfer.cookies : new Map(), chain = transfer?.chain ?? { warnedInsecure: false };
   const back = parent ?? MultiplayerWarningScreen.open(game, null);
   const failed = (why: string) => game.ui.open(new DisconnectedScreen(game, back, tr(game, 'connect.failed'), why));
   if (!a) { failed(tr(game, 'disconnect.genericReason', tr(game, 'disconnect.unknownHost'))); return; }
@@ -290,7 +282,7 @@ export async function connect(game: Game, parent: Screen | null, server: ServerD
       resourcePackPop: (c, id) => { link = c; packs.pop(id); },
       codeOfConduct: (text) => new Promise<boolean>((res) => game.ui.open(new YesNoScreen(game, tr(game, 'multiplayer.codeOfConduct.title'), text, (yes) => { game.ui.open(scr); res(yes); }, tr(game, 'gui.acknowledge'), tr(game, 'menu.disconnect')))),
     };
-    const { conn, config, early } = await login(a.host, a.port, name, info, hooks, { cookies, transferred: !!transfer });
+    const { conn, config, early } = await login(a, name, info, hooks, { cookies, transferred: !!transfer });
     if (scr.cancelled) { conn.close(); packs.clear(); return; }
     const ref: ServerRef = { name: server.name, host: a.host, port: a.port };
     link = conn;
@@ -314,7 +306,7 @@ export async function connect(game: Game, parent: Screen | null, server: ServerD
         const to = s.transfer;
         void game.closeWorld().then(() => {
           // (sent on to another server: the game connects there, the cookies along)
-          if (to) { game.mode = 'title'; game.controls.releaseMouse(); game.chatHud.clear(true); void connect(game, back, server, { cookies, chain, address: to.host.includes(':') ? '[' + to.host + ']:' + to.port : to.host + ':' + to.port }); return; }
+          if (to) { game.mode = 'title'; game.controls.releaseMouse(); game.chatHud.clear(true); void connect(game, back, server, { cookies, chain, address: to }); return; }
           lost(reason);
         });
       };
@@ -325,7 +317,7 @@ export async function connect(game: Game, parent: Screen | null, server: ServerD
         game.ui.open(new ReconfigScreen(game, back, () => { ended = true; conn.close('Disconnected'); }));
         let cfg2: Configured, early2: [string, Uint8Array][];
         try { ({ cfg: cfg2, early: early2 } = await next); } catch (e) {
-          if (e instanceof TransferError) { void connect(game, back, server, { cookies, chain, address: e.host + ':' + e.port }); return; }
+          if (e instanceof TransferError) { void connect(game, back, server, { cookies, chain, address: e.address }); return; }
           packs.clear(); lost(e instanceof Error ? e.message : String(e)); return;
         }
         const s2 = new RemoteSession(game, conn, cfg2, net, ref, early2, packs);
@@ -340,7 +332,7 @@ export async function connect(game: Game, parent: Screen | null, server: ServerD
   } catch (e) {
     packs.clear();
     if (scr.cancelled) return;
-    if (e instanceof TransferError) { void connect(game, back, server, { cookies, chain, address: e.host.includes(':') ? '[' + e.host + ']:' + e.port : e.host + ':' + e.port }); return; }
+    if (e instanceof TransferError) { void connect(game, back, server, { cookies, chain, address: e.address }); return; }
     const why = e instanceof Error ? e.message : String(e);
     // (ClientCommonPacketListenerImpl.createDisconnectScreen once the login is done: the connection was lost, it did not fail)
     if (configuring) game.ui.open(new DisconnectedScreen(game, back, tr(game, 'disconnect.lost'), why));

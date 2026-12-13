@@ -23,6 +23,8 @@ import { grassBonemeal } from '../gen/feat/bonemeal';
 let gen: TerrainGenerator, mesher: Mesher, zoom: BiomeZoom, deco: Decorator | null = null, structSys: StructureSystem | null = null;
 /** the block models and the biomes' colours of the meshes (the resource packs change them) */
 let meshModels: StateModels | null = null, meshTints: Tints | null = null;
+/** the state table and blocks the mesher reads (their ice culling follows the block tags) */
+let meshInfo: StateInfo | null = null, meshBlocks: Blocks | null = null;
 /** the structures, pools and templates for the /place command (there also when the world generates no structures) */
 let cmdSys: StructureSystem | null = null, cmdPlacer: StructurePlacer | null = null;
 const QMIN = MIN_Y >> 2;
@@ -30,12 +32,14 @@ const QMIN = MIN_Y >> 2;
 // biomes at block positions around the chunk being meshed (as far beyond it on each side as the largest biome blend
 // reaches, seven blocks), -1: not looked up yet
 const BW = 30, BEYOND = 7, bcache = new Int16Array(BW * BW * HEIGHT);
-function biomeGetter(cx: number, cz: number, biomes: (Uint8Array | null)[]): BiomeGetter {
+function biomeGetter(cx: number, cz: number, biomes: (Uint8Array | null)[], blockBiomes?: (Uint8Array | null)[]): BiomeGetter {
   const uni = new Int16Array(96);
   let mixed = false;
+  // (a chunk with a biome per block, set by /fillbiome: no layer is taken as one biome)
+  const own = blockBiomes && blockBiomes.some((a) => a) ? blockBiomes : null;
   for (let qy = 0; qy < 96; qy++) {
-    let b = -2;
-    outer: for (const arr of biomes) { if (!arr) continue; for (let c = 0; c < 16; c++) { const v = arr[qy + c * 96]; if (b === -2) b = v; else if (b !== v) { b = -1; break outer; } } }
+    let b = own ? -1 : -2;
+    if (!own) outer: for (const arr of biomes) { if (!arr) continue; for (let c = 0; c < 16; c++) { const v = arr[qy + c * 96]; if (b === -2) b = v; else if (b !== v) { b = -1; break outer; } } }
     uni[qy] = b; if (b < 0) mixed = true;
   }
   // a tint is the average over the 25 columns around a block (BiomeColors), so every position is asked for again and again
@@ -43,7 +47,11 @@ function biomeGetter(cx: number, cz: number, biomes: (Uint8Array | null)[]): Bio
   if (mixed) bcache.fill(-1);
   const bx = (cx - 1) * 4, bz = (cz - 1) * 4, x0 = cx * 16 - BEYOND, z0 = cz * 16 - BEYOND;
   const slow = (x: number, y: number, z: number): number => {
-    zoom.locate(x, y, z);
+    if (own) {
+      const ox = x - (cx - 1) * 16, oz = z - (cz - 1) * 16, a = ox >= 0 && ox < 48 && oz >= 0 && oz < 48 ? own[(oz >> 4) * 3 + (ox >> 4)] : null;
+      if (a) return a[((Math.min(Math.max(y, MIN_Y), MIN_Y + 383) - MIN_Y) << 8) | ((z & 15) << 4) | (x & 15)];
+    }
+    zoom.locate(x, Math.min(Math.max(y, MIN_Y), MIN_Y + 383), z);
     const lx = Math.min(Math.max(zoom.qx - bx, 0), 11), lz = Math.min(Math.max(zoom.qz - bz, 0), 11), ly = Math.min(Math.max(zoom.qy - QMIN, 0), 95);
     const arr = biomes[(lz >> 2) * 3 + (lx >> 2)];
     return arr ? arr[ly + ((lx & 3) + (lz & 3) * 4) * 96] : 0;
@@ -97,9 +105,11 @@ self.onmessage = async (e: MessageEvent) => {
       const flat = kind === 'flat' ? (own ? own.flat : m.worldGen?.flat) ?? null : null;
       const single = (dd ? dd.fixedBiome : worldgen.fixedBiome) ?? (over && !stem && preset === 'single_biome_surface' ? String(m.worldGen?.biome ?? 'minecraft:plains') : null);
       gen = new TerrainGenerator(wg, blocks, seed, { flat, fixedBiome: single, debug: kind === 'debug', checkerboard: own?.checkerboard ?? null, endSource: !!own?.end });
-      zoom = new BiomeZoom(obfuscateSeed(seed));
+      zoom = new BiomeZoom(obfuscateSeed(seed), true);
       const tints = (meshTints = new Tints(blocks, gen.biomeNames, worldgen.biomes, m.grass, m.foliage, m.dry));
       mesher = new Mesher(blocks, info, models, tints);
+      info.setIceCulling(blocks.names, blocks.stateBlock, blocks.stateSet(gen.data.blockTags['minecraft:face_occluding_ice_blocks'] ?? []));
+      meshInfo = info; meshBlocks = blocks;
       mesher.hasSkyLight = wg.dimension?.has_skylight !== false;
       if (m.meshOptions) meshOptions(m.meshOptions);
       deco = new Decorator(wg, blocks, info, gen, seed);
@@ -140,12 +150,13 @@ self.onmessage = async (e: MessageEvent) => {
       for (const k of Object.keys(t)) if (!(k in m.tags)) delete t[k];
       Object.assign(t, m.tags);
       gen.retag(); deco?.retag();
+      if (meshInfo && meshBlocks) meshInfo.setIceCulling(meshBlocks.names, meshBlocks.stateBlock, meshBlocks.stateSet(t['minecraft:face_occluding_ice_blocks'] ?? []));
     } else if (m.type === 'resources') {
       // the resource packs changed: the sprites' transparency (the layer of the faces) and the colour maps of the biomes
       if (meshModels && m.assets) { Object.assign(meshModels.assets, m.assets); meshModels.reset(); }
       if (m.grass && m.foliage && m.dry) meshTints?.recolor(m.grass, m.foliage, m.dry);
     } else if (m.type === 'mesh') {
-      const r = mesher.mesh(m.chunks, m.cx, m.cz, biomeGetter(m.cx, m.cz, m.biomes));
+      const r = mesher.mesh(m.chunks, m.cx, m.cz, biomeGetter(m.cx, m.cz, m.biomes, m.blockBiomes));
       (self as any).postMessage({ type: 'mesh', ms: ms(), cx: m.cx, cz: m.cz, rev: m.rev, solid: r.solid, solidCount: r.solidCount, trans: r.trans, transCount: r.transCount, light: r.sky, special: r.special }, [r.solid, r.trans, r.sky.buffer, r.special.buffer]);
     } else if (m.type === 'feature') {
       // a configured feature placed in the live world (a sapling growing): runs on copies of the 3x3 chunks and reports what it wrote

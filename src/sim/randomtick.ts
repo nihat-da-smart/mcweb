@@ -126,6 +126,7 @@ export class RandomTicks {
     const prop = (s: number, p: string) => +b.get(s, p)!;
     const maxOf = (s: number, p: string) => { const d = b.props[b.stateBlock[s]].find((q) => q[0] === p)!; return d[1].length - 1; };
     const dirt = b.id('dirt'), snowTag = rules.tag('snow'), growsCrops = rules.tag('grows_crops'), maintains = rules.tag('maintains_farmland'), sandTag = rules.tag('sand');
+    const overrides = rules.tag('overrides_mushroom_light_requirement');
 
     // SpreadingSnowyBlock.canStayAlive: LightEngine.getLightDampeningInto(state, above, UP, above.getLightDampening()) < 15
     const canStayAlive = (x: number, y: number, z: number): boolean => {
@@ -259,7 +260,12 @@ export class RandomTicks {
     };
     const mushroom: Fn = (s, x, y, z) => {
       if (r.nextIntB(25) !== 0 || !fewNearby(b.stateBlock[s], x, y, z)) return;
-      const ok = (px: number, py: number, pz: number) => isAir(get(px, py, pz)) && rules.canSurvive(s, px, py, pz, sim);
+      // MushroomBlock.canSpreadTo: an empty block over one that overrides the light, or dark enough over a sturdy centre
+      const ok = (px: number, py: number, pz: number) => {
+        if (!isAir(get(px, py, pz))) return false;
+        const below = get(px, py - 1, pz);
+        return overrides[below] === 1 || (this.rawBrightness(px, py, pz) < 13 && ((info.sturdy[below] >> 7) & 1) === 1);
+      };
       let px = x, py = y, pz = z;
       let ox = px + r.nextIntB(3) - 1, oy = py + r.nextIntB(2) - r.nextIntB(2), oz = pz + r.nextIntB(3) - 1;
       for (let i = 0; i < 4; i++) {
@@ -381,7 +387,7 @@ export class RandomTicks {
       SweetBerryBushBlock: ageUp(3, 5, true, true), CocoaBlock: ageUp(2, 5, false), NetherWartBlock: ageUp(3, 10, false),
       BuddingAmethystBlock: budding,
       // PointedDripstoneBlock and SpeleothemBlock.randomTick: seeping water or lava, and growth
-      SpeleothemBlock: (s, x, y, z) => sim.speleothems.randomTick(s, x, y, z),
+      SpeleothemBlock: (s, x, y, z) => sim.speleothems.randomTick(s, x, y, z, (bx, by, bz) => this.blockLight(bx, by, bz)),
       SaplingBlock: (s, x, y, z) => {
         if (this.maxLocalRaw(x, y + 1, z) >= 9 && r.nextIntB(7) === 0) { if (this.env.advanceTree) this.env.advanceTree(x, y, z, s); else if (b.get(s, 'stage') === '0') sim.setBlock(x, y, z, b.with(s, 'stage', '1'), 260); }
       },

@@ -23,8 +23,9 @@ export class Phantom extends Mob {
   flapOffset(): number { return this.id * 3; }
   /** Mob.travelFlying(input, 0.2): no gravity, slowed by the air */
   protected travel() {
-    if (this.inWater) { this.moveRelative(0.02, this.xxa, this.yya, this.zza); this.move(this.vx, this.vy, this.vz); this.vx *= f(0.8); this.vy *= f(0.8); this.vz *= f(0.8); }
-    else if (this.inLava) { this.moveRelative(0.02, this.xxa, this.yya, this.zza); this.move(this.vx, this.vy, this.vz); this.vx *= 0.5; this.vy *= 0.5; this.vz *= 0.5; }
+    // (26.4 EntityFluidInteraction.getDrag: the strongest drag of the fluids it is in, lava's before water's)
+    if (this.inLava) { this.moveRelative(0.02, this.xxa, this.yya, this.zza); this.move(this.vx, this.vy, this.vz); this.vx *= 0.5; this.vy *= 0.5; this.vz *= 0.5; }
+    else if (this.inWater) { this.moveRelative(0.02, this.xxa, this.yya, this.zza); this.move(this.vx, this.vy, this.vz); this.vx *= f(0.8); this.vy *= f(0.8); this.vz *= f(0.8); }
     else { this.moveRelative(f(0.2), this.xxa, this.yya, this.zza); this.move(this.vx, this.vy, this.vz); this.vx *= f(0.91); this.vy *= f(0.91); this.vz *= f(0.91); }
   }
   tick() {
@@ -116,7 +117,10 @@ class SweepAttack extends Goal {
     p.mx = t.x; p.my = t.y + t.height * 0.5; p.mz = t.z;
     const b = p.box();
     if (b[0] - 0.2 < t.x + t.width / 2 && b[3] + 0.2 > t.x - t.width / 2 && b[1] - 0.2 < t.y + t.height && b[4] + 0.2 > t.y && b[2] - 0.2 < t.z + t.width / 2 && b[5] + 0.2 > t.z - t.width / 2) {
-      p.attackTarget(t); p.phase = CIRCLE; p.playSound('entity.phantom.bite', 1, (p.rnd.float() - p.rnd.float()) * 0.2 + 1);
+      // (26.4: it bites only what it can see, LivingEntity.hasLineOfSight; level event 1039 not from a silent one)
+      p.phase = CIRCLE;
+      const dx = t.x - p.x, dy = t.eyeY - p.eyeY, dz = t.z - p.z;
+      if (dx * dx + dy * dy + dz * dz <= 128 * 128 && p.canSee(t.x, t.eyeY, t.z)) { p.attackTarget(t); p.playSound('entity.phantom.bite', 1, (p.rnd.float() - p.rnd.float()) * 0.2 + 1); }
     } else if (p.horizontalCollision || p.hurtTime > 0) p.phase = CIRCLE;
   }
 }

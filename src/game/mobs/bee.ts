@@ -45,7 +45,7 @@ export class Bee extends Mob {
     this.moveCtl = new FlyingMoveControl(this, 20, true);
     this.lookCtl = new BeeLookControl(this);
     this.malusOverride.set(PT.FIRE, -1); this.malusOverride.set(PT.WATER, -1); this.malusOverride.set(PT.WATER_BORDER, 16);
-    this.malusOverride.set(PT.COCOA, -1); this.malusOverride.set(PT.FENCE, -1);
+    this.malusOverride.set(PT.AVOID_IN_AIR, -1); this.malusOverride.set(PT.FENCE, -1);
     // Bee.createNavigation: flying, never through doors or swimming, a path as long as 48 blocks, a stop anywhere above a block
     this.nav.setFlying(); this.nav.canFloat = false; this.nav.setRequiredPathLength(48);
     this.nav.stableOverride = (x, y, z) => !(w.info.flags[w.getState(x, y - 1, z)] & F.AIR);

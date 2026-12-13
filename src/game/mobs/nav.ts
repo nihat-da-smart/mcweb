@@ -123,14 +123,22 @@ export class GroundNavigation {
   moveToMob(t: { x: number; y: number; z: number }, speed: number): boolean { return this.moveTo(t.x, t.y, t.z, speed, 1); }
   moveToPath(p: Path | null, speed: number): boolean {
     if (!p) { this.path = null; return false; }
-    if (!p.sameAs(this.path)) this.path = p;
+    const changed = !p.sameAs(this.path);
+    if (changed) this.path = p;
     if (this.isDone()) return false;
     this.trimPath();
     if (this.path!.count <= 0) return false;
     this.speedModifier = speed;
-    this.lastStuckCheck = this.tickN; this.lastStuckPos = [this.mob.x, this.flying ? this.mob.y : this.surfaceY(), this.mob.z];
+    // (26.4: the stuck check starts over only for a new path)
+    if (changed) this.resetStuckCheck();
     return true;
   }
+  /** PathNavigation.getTempMobPos (its kinds: the feet on the ground, the middle in water, where it is in the air) */
+  private tempPos(): number[] { const m = this.mob; return [m.x, this.flying ? m.y : this.amphibious || this.water ? m.y + m.height * 0.5 : this.surfaceY(), m.z]; }
+  /** PathNavigation.resetStuckCheck (26.4) */
+  private resetStuckCheck() { this.lastStuckCheck = this.tickN; this.lastStuckPos = this.tempPos(); }
+  /** PathNavigation.advancePath (26.4): on to the next node, and the stuck check starts over */
+  private advancePath() { if (this.path) { this.path.advance(); this.resetStuckCheck(); } }
   /** GroundPathNavigation.trimPath: a mob that shuns the sun and stands in the shade goes no further than the last shaded node */
   private trimPath() {
     if (!this.avoidSun || !this.path) return;
@@ -146,8 +154,9 @@ export class GroundNavigation {
     if (this.canUpdatePath()) this.follow();
     else if (this.path && !this.path.isDone()) {
       const p = this.path.nextEntityPos(m.width);
+      // (FlyingPathNavigation.tick advances the path itself, without the stuck check)
       if (this.flying) { if (Math.floor(m.x) === Math.floor(p[0]) && Math.floor(m.y) === Math.floor(p[1]) && Math.floor(m.z) === Math.floor(p[2])) this.path.advance(); }
-      else { const my = this.surfaceY(); if (my > p[1] && !m.onGround && Math.floor(m.x) === Math.floor(p[0]) && Math.floor(m.z) === Math.floor(p[2])) this.path.advance(); }
+      else { const my = this.tempPos()[1]; if (my > p[1] && !m.onGround && Math.floor(m.x) === Math.floor(p[0]) && Math.floor(m.z) === Math.floor(p[2])) this.advancePath(); }
     }
     if (this.isDone()) return;
     const t = this.path!.nextEntityPos(m.width), w = m.world, bx = Math.floor(t[0]), by = Math.floor(t[1]), bz = Math.floor(t[2]);
@@ -163,13 +172,13 @@ export class GroundNavigation {
   }
   /** PathNavigation.followThePath */
   private follow() {
-    const m = this.mob, path = this.path!, pos = [m.x, this.flying ? m.y : this.amphibious || this.water ? m.y + m.height * 0.5 : this.surfaceY(), m.z];
+    const m = this.mob, path = this.path!, pos = this.tempPos();
     this.maxDist = m.width > 0.75 ? m.width / 2 : 0.75 - m.width / 2;
     const n = path.nextNode;
     const xd = Math.abs(m.x - (n.x + 0.5)), yd = Math.abs(m.y - n.y), zd = Math.abs(m.z - (n.z + 0.5));
     const close = xd < this.maxDist && zd < this.maxDist && yd < (this.water ? 0.5 : 1);
     const cut = n.type !== PT.FIRE_IN_NEIGHBOR && n.type !== PT.DAMAGING_IN_NEIGHBOR && n.type !== PT.WALKABLE_DOOR;
-    if (close || (cut && this.shouldTargetNext(pos))) path.advance();
+    if (close || (cut && this.shouldTargetNext(pos))) this.advancePath();
     this.stuckDetection(pos);
   }
   private shouldTargetNext(pos: number[]): boolean {
@@ -246,8 +255,8 @@ export class MoveControl {
       this.op = WAIT;
       const xd = this.wx - m.x, zd = this.wz - m.z, yd = this.wy - m.y, dd = xd * xd + yd * yd + zd * zd;
       if (dd < 2.5000003e-7) { m.zza = 0; return; }
-      const want = f(Math.atan2(zd, xd) * RAD) - 90;
-      m.yRot = this.rotlerp(m.yRot, want, 90);
+      // (26.4: not turned in the tick a command turned it, Mob.isLookControlActive)
+      if (!m.lookOff) { const want = f(Math.atan2(zd, xd) * RAD) - 90; m.yRot = this.rotlerp(m.yRot, want, 90); }
       m.setSpeed(f(this.speedMod * attr));
       const bx = Math.floor(m.x), by = Math.floor(m.y), bz = Math.floor(m.z), s = w.getState(bx, by, bz), shape = w.info.shapes[w.info.collision[s]];
       let top = -1; for (let i = 0; i < shape.length; i += 6) top = Math.max(top, shape[i + 4]);

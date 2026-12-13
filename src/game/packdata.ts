@@ -130,6 +130,7 @@ const REGISTRY_FIELDS: Record<string, [string, (j: any, n: string) => unknown]> 
   trade_set: ['tradeSets', (j) => j],
   trial_spawner: ['trialSpawners', (j) => j],
   sulfur_cube_archetype: ['sulfurCubeArchetypes', (j) => j],
+  dispense_behavior: ['dispenseBehaviors', (j) => j],
   damage_type: ['damageTypes', (j) => j],
   chat_type: ['chatTypes', (j) => j],
   test_instance: ['testInstances', (j) => j],
@@ -141,7 +142,7 @@ function slot(data: Record<string, any>, field: string): Record<string, unknown>
   const i = field.indexOf('.'); if (i < 0) return (data[field] ??= {});
   const outer = (data[field.slice(0, i)] ??= {}); return (outer[field.slice(i + 1)] ??= {});
 }
-const TAG_FIELDS: Record<string, string> = { dialog: 'dialogTags', enchantment: 'enchantmentTags', painting_variant: 'paintingTags', banner_pattern: 'bannerPatternTags', instrument: 'instrumentTags', villager_trade: 'tradeTags', damage_type: 'damageTags' };
+const TAG_FIELDS: Record<string, string> = { dialog: 'dialogTags', enchantment: 'enchantmentTags', painting_variant: 'paintingTags', banner_pattern: 'bannerPatternTags', instrument: 'instrumentTags', villager_trade: 'tradeTags', damage_type: 'damageTags', mob_effect: 'mobEffectTags' };
 /** the game's own entries of those registries and their tags (taken the first time a world's packs are laid over them) */
 let baseRegistries: Record<string, Record<string, unknown>> | null = null;
 /**

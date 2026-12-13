@@ -109,7 +109,8 @@ export class Books {
   }
   /** LecternBlockEntity.setPage: a new page sends a pulse (LecternBlock.signalPageChange) and rustles (level event 1043) */
   private setPage(be: BlockEntity, page: number) {
-    const n = Math.min(Math.max(page, 0), this.pageCount(be) - 1);
+    // (26.4: LecternBlockEntity.getPageInRange, page 0 for a book without pages)
+    const n = Math.min(Math.max(page, 0), Math.max(this.pageCount(be) - 1, 0));
     if (n === (be.page ?? 0)) return;
     be.page = n; const g = this.game; g.survival.blockEntities.changed(be);
     const { x, y, z } = be, s = g.world.getState(x, y, z); if (!this.isLectern(s)) return;

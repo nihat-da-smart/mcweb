@@ -37,7 +37,7 @@ function savable(id: string): boolean {
 }
 const intList = (v: number[]) => list(v.map((x) => int(x)));
 /** StructureTemplate.save of a template with nothing in it */
-const emptyTemplate = (): Compound => compound({ blocks: list([]), palette: list([]), entities: list([]), size: intList([0, 0, 0]), DataVersion: int(5023) });
+const emptyTemplate = (): Compound => compound({ blocks: list([]), palette: list([]), entities: list([]), size: intList([0, 0, 0]), DataVersion: int(5136) });
 const sizeOf = templateSize;
 
 /** NbtUtils.writeBlockState: the block's id and, unless it has but one state, its properties */
@@ -141,7 +141,7 @@ function fromBuiltin(g: Game, j: any): Compound {
   const c = compound({ blocks: list(blocks) });
   if (pals.length === 1) put(c, 'palette', palTag(pals[0])); else put(c, 'palettes', list(pals.map(palTag)));
   put(c, 'entities', list((j.entities ?? []).map((e: any) => compound({ pos: list(e.pos.map((v: number) => double(v))), blockPos: intList(e.blockPos), nbt: fromPlain(e.nbt) }))));
-  put(c, 'size', intList(j.size)); put(c, 'DataVersion', int(5023));
+  put(c, 'size', intList(j.size)); put(c, 'DataVersion', int(5136));
   return c;
 }
 
@@ -192,7 +192,7 @@ export function fillFromWorld(g: Game, t: Tmpl, pos: number[], size: number[], w
     });
   }
   t.size = [size[0], size[1], size[2]];
-  t.tag = compound({ size: intList(t.size), entities: list(entities), blocks: list(blocks), palette: list(palette), DataVersion: int(5023) });
+  t.tag = compound({ size: intList(t.size), entities: list(entities), blocks: list(blocks), palette: list(palette), DataVersion: int(5136) });
 }
 
 /** the template as the generator places it: its states for this game, its blocks packed, their data plain (with the tags they are kept as under `__t`) */

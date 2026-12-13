@@ -20,6 +20,8 @@ export const F = {
   VALID_SPAWN: 1 << 28,
   /** BlockState.isPathfindable(WATER): swimming mobs can pass (water, waterlogged blocks that let them) */
   PATH_WATER: 1 << 29,
+  /** !BlockState.shouldSpawnTerrainParticles: no fragments when it breaks nor dust when walked or landed on (fire, barriers) */
+  NO_TERRAIN_PARTICLES: 1 << 30,
 };
 export const DIRS = [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]] as const; // down up north south west east
 export const OPP = [1, 0, 3, 2, 5, 4];
@@ -118,11 +120,22 @@ export class StateInfo {
     }
     return false;
   }
+  /**
+   * IceBlock.skipRendering (26.4): ice of every kind (IceBlock and what extends it) hides its faces against the blocks of
+   * face_occluding_ice_blocks. Set from the block tags (`ice` per state, `occluding` per state), again when they change.
+   */
+  private ice: Uint8Array | null = null; private iceOcc: Uint8Array | null = null;
+  setIceCulling(names: string[], stateBlock: Uint16Array | Uint32Array | number[], occluding: Uint8Array) {
+    const ice = new Uint8Array(occluding.length);
+    for (let s = 0; s < ice.length; s++) if (this.isA(names[stateBlock[s]], 'IceBlock')) ice[s] = 1;
+    this.ice = ice; this.iceOcc = occluding;
+  }
   /** Block.shouldRenderFace */
   shouldRenderFace(state: number, neighbor: number, dir: number, sameBlock: boolean): boolean {
     const occ = this.faces[neighbor * 6 + OPP[dir]];
     if (occ === 1) return false;
     if (sameBlock && (this.flags[state] & (F.SKIP_SELF << dir))) return false;
+    if (this.ice && this.ice[state] && this.iceOcc![neighbor]) return false;
     if (occ === 0) return true;
     const shape = this.faces[state * 6 + dir];
     if (shape === 0) return true;

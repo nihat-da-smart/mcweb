@@ -358,11 +358,17 @@ export class Bonemeal {
         perform: (s, x, y, z) => { const hy = top(x, y, z); if (hy === null) return; const f = b.get(s, 'facing')!; leaf(x, hy, z, f, true); leaf(x, hy + 1, z, f, false); },
       };
     }
+    // (26.4: SmallDripleafBlock.hasOtherHalf, a half without its other half does not grow)
+    const otherHalf = (s: number, x: number, y: number, z: number) => {
+      const lower = b.get(s, 'half') === 'lower', o = get(x, lower ? y + 1 : y - 1, z);
+      return b.name(o) === name && b.get(o, 'half') === (lower ? 'upper' : 'lower');
+    };
     if (is('SmallDripleafBlock')) return {
-      valid: () => true,
+      valid: (s, x, y, z) => otherHalf(s, x, y, z),
       // BigDripleafBlock.placeWithRandomHeight from the lower half: a stem two to five tall where there is room, a leaf on top
       perform: (s, x, y, z) => {
-        let by = y, st = s; if (b.get(s, 'half') !== 'lower') { by = y - 1; st = get(x, by, z); if (b.name(st) !== name) return; }
+        if (!otherHalf(s, x, y, z)) return;
+        let by = y, st = s; if (b.get(s, 'half') !== 'lower') { by = y - 1; st = get(x, by, z); if (!otherHalf(st, x, by, z)) return; }
         const f = b.get(st, 'facing')!;
         set(x, by + 1, z, sim.legacyBlock(info.fluid[get(x, by + 1, z)]), 18);
         const want = 2 + r.nextIntB(4); let h = 0;

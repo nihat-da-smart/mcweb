@@ -43,7 +43,7 @@ export class Allay extends BrainMob {
   /** Allay.travel: Mob.travelFlying with its own speed through the air (the water's and lava's in them), no gravity */
   protected travel() {
     if (this.vehicle) { super.travel(); return; }
-    const sp = this.inWater || this.inLava ? f(0.02) : this.speed, k = this.inWater ? f(0.8) : this.inLava ? 0.5 : f(0.91);
+    const sp = this.inWater || this.inLava ? f(0.02) : this.speed, k = this.inLava ? 0.5 : this.inWater ? f(0.8) : f(0.91);
     this.moveRelative(sp, this.xxa, this.yya, this.zza);
     this.move(this.vx, this.vy, this.vz);
     this.vx *= k; this.vy *= k; this.vz *= k;

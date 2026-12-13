@@ -61,6 +61,8 @@ export class Sounds {
     const resume = () => { this.ensure(); void this.ctx?.resume(); };
     addEventListener('mousedown', resume); addEventListener('keydown', resume);
   }
+  /** SoundManager.getAvailableSounds: the events of the game's and the packs' sounds.json */
+  availableSounds(): string[] { return Object.keys(this.defs).map((k) => k.includes(':') ? k : 'minecraft:' + k); }
   /**
    * SoundManager.prepare: the packs' sounds.json over the game's, from the bottom up. An event a pack has for the first time,
    * or marks to replace, starts again with that pack's sounds and caption; otherwise the pack's sounds join those before.
@@ -138,9 +140,16 @@ export class Sounds {
       const url = soundUrl(name);
       p = (url ? fetch(url).then((r) => (r.ok ? r.arrayBuffer() : null)) : Promise.resolve(null)).then((b) => (b && this.ctx ? this.ctx.decodeAudioData(b) : null)).catch(() => null);
       this.buffers.set(name, p);
+      void p.then((b) => { if (b && this.buffers.get(name) === p) this.bufferBytes.set(name, b.length * b.numberOfChannels * 2); });
     }
     return p;
   }
+  /** the decoded sounds kept and what they hold as 16 bit samples (SoundBufferLibrary.enumerate, the debug screen) */
+  private bufferBytes = new Map<string, number>();
+  cacheStats(): [number, number] { let n = 0, bytes = 0; for (const [k, v] of this.bufferBytes) if (this.buffers.has(k)) { n++; bytes += v; } return [n, bytes]; }
+  /** Library.getChannelDebugString: the sounds that play, the steered ones among them, and the music streamed */
+  private steered = 0;
+  channelsInUse(): [number, number] { return [this.playing.size + this.steered, this.music && !this.music.paused ? 1 : 0]; }
   /**
    * play a sound event. pos = world position for attenuation and panning; omit for UI sounds. source: the SoundSource when
    * it is not the one the event's name gives
@@ -185,7 +194,10 @@ export class Sounds {
     void this.buffer(s.name).then((buf) => {
       if (!buf || stopped || !this.ctx) { ended = true; return; }
       src = this.ctx.createBufferSource(); src.buffer = buf; src.loop = repeat; src.playbackRate.value = rate; src.connect(g); src.start();
-      src.onended = () => { ended = true; };
+      this.steered++; let counted = true;
+      const uncount = () => { if (counted) { counted = false; this.steered--; } };
+      src.onended = () => { ended = true; uncount(); };
+      if (stopped) uncount();
     });
     return {
       get done() { return ended || stopped; },

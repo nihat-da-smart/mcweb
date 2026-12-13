@@ -12,7 +12,7 @@ import { worldIcons } from '../engine/worldicons';
 import { LegacyRandom } from '../gen/random';
 import type { GameMode } from '../game/survival';
 import { keyName, mouseName } from '../engine/keys';
-import { ControlsScreen, VideoSettingsScreen, SoundOptionsScreen, WorldOptionsScreen, ChatOptionsScreen, AccessibilityOptionsScreen, SkinCustomizationScreen, GameRulesScreen, OnlineOptionsScreen, intRange } from './controls';
+import { ControlsScreen, VideoSettingsScreen, SoundOptionsScreen, WorldOptionsScreen, ChatOptionsScreen, AccessibilityOptionsScreen, SkinCustomizationScreen, GameRulesScreen, OnlineOptionsScreen, ConfirmLinkScreen, intRange } from './controls';
 import { AVAILABLE_RULES, rulesFor, savedRuleValues, type RuleValue } from '../game/gamerules';
 import { CreateFlatWorldScreen, CreateBuffetWorldScreen } from './worldcustom';
 import type { FlatSettings } from '../gen/chunkgen';
@@ -57,7 +57,7 @@ export class TitleScreen extends Screen {
       let s = 1.8 - Math.abs(Math.sin(((now % 1000) / 1000) * Math.PI * 2) * 0.1); s = (s * 100) / (g.a.textWidth(this.splash) + 32);
       c.scale(s, s); g.centered(this.splash, 0, -8, 0xffff00); c.restore();
     }
-    g.text('Minecraft 26.3 (web port)', 2, this.height - 10, 0xffffff);
+    g.text('Minecraft 26.4 (web port)', 2, this.height - 10, 0xffffff);
     g.right('Copyright Mojang AB. Do not distribute!', this.width - 2, this.height - 10, 0xffffff);
   }
   onEscape() {}
@@ -92,7 +92,7 @@ class WorldRow implements ListEntry {
     const s = this.save, scr = this.screen, a = g.a, tx = x + 32 + 3;
     // (LevelSummary.createInfo: a hardcore world's mode in red, then commands and the version)
     const mode = s.defaultMode ?? s.mode ?? 'creative';
-    const info = (s.hardcore ? '§#ff0000' + a.tr('gameMode.hardcore') + '§r' : a.tr('gameMode.' + mode)) + ((s.commands ?? true) ? ', ' + a.tr('selectWorld.commands') : '') + (s.experimental ? ', §e' + a.tr('selectWorld.experimental') + '§r' : '') + ', ' + a.tr('selectWorld.version') + ' 26.3';
+    const info = (s.hardcore ? '§#ff0000' + a.tr('gameMode.hardcore') + '§r' : a.tr('gameMode.' + mode)) + ((s.commands ?? true) ? ', ' + a.tr('selectWorld.commands') : '') + (s.experimental ? ', §e' + a.tr('selectWorld.experimental') + '§r' : '') + ', ' + a.tr('selectWorld.version') + ' 26.4';
     const lines: [string, number][] = [[levelName(s), 0xffffff], [(s.folder ?? s.name) + (s.lastPlayed ? ' (' + shortDate(s.lastPlayed) + ')' : ''), 0x808080], [info, 0x808080]];
     lines.forEach(([t, rgb], i) => {
       const ty = y + [1, 12, 21][i], shown = clipText(g, t, WORLD_TEXT_W);
@@ -189,7 +189,7 @@ export class SelectWorldScreen extends MenuScreen {
     this.mx = mx; this.my = my; this.tip = null;
     g.centered(this.title, this.width / 2, 8, 0xffffff);
   }
-  renderOver(g: Gfx, mx: number, my: number) { if (this.tip) g.tooltip(g.wrap(this.tip, 170), mx, my); }
+  renderOver(g: Gfx, mx: number, my: number) { if (this.tip) g.tooltip(g.split(this.tip, 170), mx, my); }
   mouseScrolled(_mx: number, _my: number, _sx: number, sy: number): boolean { this.list?.scrolled(sy); return true; }
   keyDown(e: KeyboardEvent): boolean {
     const list = this.list, search = this.search;
@@ -469,7 +469,7 @@ export class CreateWorldScreen extends MenuScreen {
   renderOver(g: Gfx, mx: number, my: number) {
     // the name box's tooltip: where the world would be kept
     const n = this.name;
-    if (n && mx >= n.x && my >= n.y && mx < n.x + n.w && my < n.y + n.h) g.tooltip(g.wrap(this.tr('selectWorld.targetFolder', '\u00a7o' + this.folder()), 170), mx, my);
+    if (n && mx >= n.x && my >= n.y && mx < n.x + n.w && my < n.y + n.h) g.widgetTooltip(g.split(this.tr('selectWorld.targetFolder', '\u00a7o' + this.folder()), 170), mx, my, n.x, n.y, n.w, n.h);
   }
   mouseDown(mx: number, my: number, button: number, dbl = false): boolean {
     if (button === LEFT && my >= 0 && my < 24) {
@@ -652,24 +652,41 @@ export class LoadingScreen extends Screen {
     }
     else if (f.menu_background) g.tiled(f.menu_background, 0, 0, this.width, this.height, 32);
   }
+  /** LevelLoadingScreen.smoothedProgress: a fifth of the way to the server's progress each tick */
+  private smoothed = 0;
+  /**
+   * LevelLoadTracker.serverProgress (LevelLoadProgressTracker): a share of 10 for starting the server, then the 49 chunks
+   * around the player as they are done (singleplayer: a server's world reports none)
+   */
+  private progress(): number {
+    const game = this.game, w = game.save_ && game.world && !game.world.disposed ? game.world : null;
+    if (!w || game.remote) return 0;
+    const pcx = Math.floor(game.player.x / 16), pcz = Math.floor(game.player.z / 16);
+    // (a chunk counts once its features are placed: the world opens when the player's own has its mesh)
+    let done = 0; for (let dz = -3; dz <= 3; dz++) for (let dx = -3; dx <= 3; dx++) { const c = w.get(pcx + dx, pcz + dz); if (c && (c.stage === 2 || c.hasMesh)) done++; }
+    return Math.fround((10 + done) / (10 + 49));
+  }
+  tick() { this.smoothed = Math.fround(this.smoothed + Math.fround((this.progress() - this.smoothed) * 0.2)); }
   renderContent(g: Gfx) {
-    // LevelLoadingScreen: chunk status map around the player plus progress text
-    const game = this.game, cx = this.width / 2, cy = this.height / 2;
-    const w = game.save_ && game.world && !game.world.disposed ? game.world : null;
-    let done = 0, total = 0;
+    // LevelLoadingScreen: in a world of its own, the server's chunks around the player by how far they came (ChunkLoadStatusView
+    // of radius max(5, 3) + 11 + 1, two pixels each with no gap, the colours of the chunk statuses: black where there is none),
+    // the words above it and the progress bar under them; on a server only the words
+    const game = this.game, cx = Math.trunc(this.width / 2), cy = Math.trunc(this.height / 2);
+    const w = !game.remote && game.save_ && game.world && !game.world.disposed ? game.world : null;
+    let textTop = cy - 50;
     if (w) {
-      const R = Math.min(game.options.renderDistance, 12), size = 2, p = game.player, ccx = Math.floor(p.x / 16), ccz = Math.floor(p.z / 16), span = (2 * R + 1) * size;
-      g.fill(cx - span / 2 - 1, cy - span / 2 - 1 + 15, span + 2, span + 2, 0xff000000);
-      for (let dz = -R; dz <= R; dz++) for (let dx = -R; dx <= R; dx++) {
-        const c = w.get(ccx + dx, ccz + dz); total++;
-        let col = 0xff545454;
-        if (c) { if (c.hasMesh) { col = 0xffffffff; done++; } else if (c.stage === 2 && c.decoN === 9) col = 0xffa0a0a0; else if (c.stage === 2) col = 0xff21c600; else if (c.stage === 1) col = 0xffd1d1d1 & 0xff808080 | 0xff000000; }
-        g.fill(cx - span / 2 + (dx + R) * size, cy - span / 2 + (dz + R) * size + 15, size, size, col);
+      const R = 17, d = R * 2 + 1, total = d * 2, x0 = cx - Math.trunc(total / 2), y0 = cy - Math.trunc(total / 2);
+      const pcx = Math.floor(game.player.x / 16), pcz = Math.floor(game.player.z / 16);
+      for (let x = 0; x < d; x++) for (let z = 0; z < d; z++) {
+        const c = w.get(pcx + x - R, pcz + z - R);
+        // (EMPTY, TERRAIN, FEATURES, LIGHT and FULL as the port's chunks come along)
+        const col = !c ? 0x000000 : c.live ? 0xffffff : c.light ? 0xffe0a0 : c.stage === 2 ? 0x21c600 : c.stage === 1 ? 0x303572 : 0x545454;
+        g.fill(x0 + x * 2, y0 + z * 2, 2, 2, 0xff000000 | col);
       }
+      textTop = cy - R * 2 - 27;
     }
-    const pct = total ? Math.floor((done * 100) / total) : 0;
-    g.centered(g.a.tr('multiplayer.downloadingTerrain'), cx, cy - 60, 0xffffff);
-    g.centered(pct + '%', cx, cy - 46, 0xffffff);
+    g.centered(g.a.tr('multiplayer.downloadingTerrain'), cx, textTop, 0xffffff);
+    if (w) { g.fill(cx - 100, textTop + 12, 200, 2, 0xff000000); g.fill(cx - 100, textTop + 12, Math.round(this.smoothed * 200), 2, 0xff00ff00); }
   }
   onEscape() {}
 }
@@ -695,14 +712,19 @@ export class PauseScreen extends MenuScreen {
     this.add(new Button(x + 4, y + 50, 204, 20, a.tr('menu.returnToGame'), () => this.resume()));
     this.add(new Button(x + 4, y + 74, 98, 20, a.tr('gui.advancements'), () => this.ui.open(new AdvancementsScreen(this.game, this))));
     this.add(new Button(x + 110, y + 74, 98, 20, a.tr('gui.stats'), () => this.ui.open(new StatsScreen(this.game, this))));
-    // the row of small buttons: bug reports, feedback, friends (none of them has a counterpart here), player reporting (the
-    // social interactions of a server)
+    // the row of small buttons (26.4): friends (no friends list here), the other players (on a server: SocialInteractionsScreen),
+    // bug reports and feedback (their links)
     const remote = !!this.game.remote;
-    const icons: [string, string | null][] = [['pause_menu/bug', null], ['pause_menu/social_interactions', null], ['friends/friends', null], ['pause_menu/player_reporting', remote ? 'menu.playerReporting' : 'menu.playerReporting.no_players']];
-    icons.forEach(([sprite, tip], i) => {
-      const reporting = i === 3 && remote;
-      const b = this.add(new IconButton(x + 60 + i * 24, y + 98, 20, 20, sprite, 15, 15, '', () => { if (reporting) this.ui.open(new SocialInteractionsScreen(this.game, this)); }));
-      b.active = reporting; if (tip) b.tooltip = a.tr(tip);
+    const icons: [string, number, string, (() => void) | null][] = [
+      ['friends/friends', 16, 'gui.friends.open', null],
+      ['pause_menu/other_players', 16, remote ? 'menu.other_players' : 'menu.other_players.no_players', remote ? () => this.ui.open(new SocialInteractionsScreen(this.game, this)) : null],
+      ['pause_menu/bug', 13, 'menu.reportBugs', () => this.ui.open(new ConfirmLinkScreen(this.game, this, 'https://aka.ms/snapshotbugs?ref=game'))],
+      // (CommonLinks.RELEASE_FEEDBACK: the version is a stable one)
+      ['pause_menu/feedback', 20, 'menu.sendFeedback', () => this.ui.open(new ConfirmLinkScreen(this.game, this, 'https://aka.ms/javafeedback?ref=game'))],
+    ];
+    icons.forEach(([sprite, size, tip, press], i) => {
+      const b = this.add(new IconButton(x + 60 + i * 24, y + 98, 20, 20, sprite, size, size, '', () => press?.()));
+      b.active = !!press; b.tooltip = a.tr(tip);
     });
     // (getCustomAdditions: the dialog the packs add to this screen, or the list of them, a row of its own)
     let row = y + 122;
@@ -892,6 +914,8 @@ export class DeathScreen extends Screen {
       else { g.survival.respawn(); this.ui.close(); }
     }, a.tr('deathScreen.titleScreen'), a.tr('deathScreen.respawn'), 20);
     confirm.pauses = false; confirm.allowedInPortal = true; confirm.renderBackground = (gf: Gfx) => gf.gradient(0, 0, confirm.width, confirm.height, 0x60500000, 0xa0803030);
+    // (26.4: Escape goes back to the death screen)
+    confirm.onEscape = () => this.ui.open(this);
     this.ui.open(confirm);
   }
   tick() { this.age++; if (this.age === 20) for (const b of this.buttons) b.active = true; }

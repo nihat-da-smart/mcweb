@@ -180,7 +180,7 @@ export class Entities {
       });
       for (const a of pr.arrows) if (!a.dead) out.push(this.view(a, moving((o) => (o.trident ? 'trident' : o.item === 'spectral_arrow' ? 'spectral_arrow' : 'arrow'), [0.25, 0.5], 4, (o) => [o.yRot, o.xRot]), 4));
       for (const t of pr.tnt) if (!t.dead) out.push(this.view(t, moving(() => 'tnt', [0.49, 0.98], 5), 5));
-      const THROWN: Record<string, string> = { snowball: 'snowball', egg: 'egg', blue_egg: 'egg', brown_egg: 'egg', ender_pearl: 'ender_pearl', experience_bottle: 'experience_bottle', splash_potion: 'splash_potion', lingering_potion: 'lingering_potion', wind_charge: 'wind_charge' };
+      const THROWN: Record<string, string> = { snowball: 'snowball', ice_ball: 'ice_ball', egg: 'egg', blue_egg: 'egg', brown_egg: 'egg', ender_pearl: 'ender_pearl', experience_bottle: 'experience_bottle', splash_potion: 'splash_potion', lingering_potion: 'lingering_potion', wind_charge: 'wind_charge' };
       for (const t of pr.thrown) if (!t.dead) out.push(this.view(t, moving((o) => THROWN[o.item] ?? o.item, [0.125, 0.25], 6), 6));
       // (the kinds of AbstractHurtingProjectile: a ghast's or a blaze's fireball, the dragon's, a wither skull, wind charges)
       for (const f of pr.fireballs) if (!f.dead) out.push(this.view(f, moving((o) => (o.small ? 'small_fireball' : o.dragon ? 'dragon_fireball' : o.skull ? 'wither_skull' : o.wind ? (o.breeze ? 'breeze_wind_charge' : 'wind_charge') : 'fireball'), [0.5, 1], 7), 7));

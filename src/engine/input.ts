@@ -126,6 +126,7 @@ export class Controls {
     let didDebugAction = false;
     if (handlesGlobalInput && e.code === 'Escape') { g.pauseGame(modDown); didDebugAction = modDown; }
     else if (modDown && playing) didDebugAction = g.debugKeys.handle(key, e);
+    else if (modDown) didDebugAction = g.debugKeys.handleMenu(key);
     if (modSame) this.usedDebugKeyAsModifier ||= didDebugAction;
     if (handlesGameInput) { if (didDebugAction) keys.set(key, false); else { keys.set(key, true); keys.click(key); if (action === 1) g.mods.emit('key', { key: e.key, code: e.code }); } }
     else if (key === keys.debugModifier.key) keys.debugModifier.setDown(!didDebugAction);

@@ -48,7 +48,7 @@ export class Breeze extends BrainMob {
   private sinkMayStart = false;
   constructor(w: MobWorld, def: MobDef, private h: BreezeHooks) {
     super(w, def);
-    this.malusOverride.set(PT.ON_TOP_OF_TRAPDOOR, -1); this.malusOverride.set(PT.FIRE, -1);
+    this.malusOverride.set(PT.ON_TOP_OF_DROP_DOWN, -1); this.malusOverride.set(PT.FIRE, -1);
     this.sinkTimes = [20, 40];
     // (Brain.setDefaultActivity: it starts in the fight activity, which holds only while it has someone to fight)
     this.activity = 'fight';

@@ -3,7 +3,7 @@ import { RandomState, WorldgenBundle, nsId } from './state';
 import { SamplerContext, EMPTY_UNCACHED, Volume, DF, Sampler, release } from './density';
 import { Aquifer, AquiferLike, Bound, DisabledAquifer, FluidPicker } from './aquifer';
 import { BiomeSource, BiomeZoom } from './climate';
-import { MaterialSystem, ChunkLike, GenContext, StateTables } from './material';
+import { MaterialSystem, ChunkLike, GenContext, StateTables, TerrainColumn, SOLID } from './material';
 import { CarvingMask, Carver, makeCarver } from './carver';
 import { LegacyRandom, WorldgenRandom } from './random';
 import { obfuscateSeed } from './num';
@@ -84,17 +84,18 @@ export interface GenOptions { flat?: FlatSettings | null; fixedBiome?: string | 
 export type OpaqueTest = (state: number) => boolean;
 
 export class TerrainGenerator {
-  rs: RandomState; blocks: Blocks; st: StateTables; source: BiomeSource; zoom: BiomeZoom; material: MaterialSystem;
+  rs: RandomState; blocks: Blocks; st: StateTables; source: BiomeSource; zoom: BiomeZoom; zoomU: BiomeZoom; material: MaterialSystem;
   /** the End's biome source, when this is the End */
   private end: EndBiomeSource | null = null;
   biomeNames: string[]; climates: BiomeClimate[];
   private motion: Uint8Array; private motionNoLeaves: Uint8Array; private uncarvable: Uint8Array;
+  private erodedBadlands = -1; private frozenOcean = -1; private deepFrozenOcean = -1; private dirtBlock = -1;
   private finalDensity: Sampler; private climateS: Sampler[]; private aqFns: Record<string, Sampler>;
   private biomeCache = new Map<number, Uint8Array>(); private carverCache = new Map<number, Carver[]>(); private carvers = new Map<string, Carver>();
   /** the noise settings' vertical range and sea level (WorldGenerationContext of the generator) */
   gen: GenContext; private picker: FluidPicker;
   /** the dimension's build range (DimensionType min_y and height) */
-  dimMinY = MIN_Y; dimHeight = HEIGHT; private lava: number; private water: number; readonly defaultBlock: number;
+  dimMinY = MIN_Y; dimHeight = HEIGHT; private lava: number; private water: number;
   private grass: number; private mycelium: number; private dirt: number;
 
   /** FixedBiomeSource: every quart has this biome (a superflat world, the Single Biome world type), or -1 */
@@ -136,7 +137,7 @@ export class TerrainGenerator {
     const extra = Object.keys(data.biomes ?? {}).filter((n) => !this.biomeNames.includes(n)).sort();
     if (extra.length) this.biomeNames = [...this.biomeNames, ...extra];
     this.climates = this.biomeNames.map((n) => { const b = data.biomes[n] ?? {}; return { temperature: b.temperature ?? 0.5, frozen: b.temperature_modifier === 'frozen' }; });
-    this.zoom = new BiomeZoom(obfuscateSeed(seed));
+    this.zoom = new BiomeZoom(obfuscateSeed(seed), true); this.zoomU = new BiomeZoom(obfuscateSeed(seed));
     // state tables
     const air = blocks.stateSet(['air', 'cave_air', 'void_air']);
     const fluid = new Uint8Array(blocks.stateCount);
@@ -148,8 +149,10 @@ export class TerrainGenerator {
     this.st = { air, fluid };
     this.motion = this.motionNoLeaves = this.uncarvable = new Uint8Array(0);
     this.retag();
-    this.lava = blocks.id('lava'); this.water = blocks.id('water'); this.defaultBlock = blocks.parse(s.default_block);
-    this.grass = blocks.id('grass_block'); this.mycelium = blocks.id('mycelium'); this.dirt = blocks.id('dirt');
+    this.lava = blocks.id('lava'); this.water = blocks.id('water');
+    this.grass = blocks.id('grass_block'); this.mycelium = blocks.id('mycelium'); this.dirt = blocks.id('dirt'); this.dirtBlock = blocks.block('dirt');
+    const bi = (k: string) => this.biomeNames.indexOf('minecraft:' + k);
+    this.erodedBadlands = bi('eroded_badlands'); this.frozenOcean = bi('frozen_ocean'); this.deepFrozenOcean = bi('deep_frozen_ocean');
     const sea = s.sea_level, defFluid = blocks.parse(s.default_fluid);
     const lavaStatus = { level: -54, type: this.lava }, seaStatus = { level: sea, type: defFluid }, cut = Math.min(-54, sea);
     this.picker = (y) => (y < cut ? lavaStatus : seaStatus);
@@ -228,8 +231,8 @@ export class TerrainGenerator {
     return this.source.find(s[0].sampleValue(c, x, y, z), s[1].sampleValue(c, x, y, z), s[2].sampleValue(c, x, y, z), s[3].sampleValue(c, x, y, z), s[4].sampleValue(c, x, y, z), s[5].sampleValue(c, x, y, z));
   }
   /** BiomeManager.getBiome over stored chunk biomes */
-  biomeAt = (x: number, y: number, z: number): number => { const zm = this.zoom; zm.locate(x, y, z); return this.storedBiome(zm.qx, zm.qy, zm.qz); };
-  private biomeAtUncached = (x: number, y: number, z: number): number => { const zm = this.zoom; zm.locate(x, y, z); return this.uncachedBiome(zm.qx, zm.qy, zm.qz); };
+  biomeAt = (x: number, y: number, z: number): number => { const zm = this.zoom; zm.locate(x, Math.min(Math.max(y, this.dimMinY), this.dimMinY + this.dimHeight - 1), z); return this.storedBiome(zm.qx, zm.qy, zm.qz); };
+  private biomeAtUncached = (x: number, y: number, z: number): number => { const zm = this.zoomU; zm.locate(x, y, z); return this.uncachedBiome(zm.qx, zm.qy, zm.qz); };
   /** Level.getBiome at a block from the biome source, wherever it is (the sketch on an explorer map) */
   biomeAtBlock(x: number, y: number, z: number): number { return this.biomeAtUncached(x, y, z); }
 
@@ -280,35 +283,33 @@ export class TerrainGenerator {
    * block that is not air (`motion` false: WORLD_SURFACE_WG) or that blocks motion (OCEAN_FLOOR_WG); MIN_Y if none.
    */
   baseHeight(x: number, z: number, motion = false): number {
-    // FlatLevelSource.getBaseHeight: above the highest layer the heightmap counts
-    const fl = this.flatLayers;
-    if (fl) { for (let i = fl.length - 1; i >= 0; i--) { const s = fl[i]; if (s && (motion ? this.motion[s] === 1 : !this.st.air[s])) return this.dimMinY + i + 1; } return this.dimMinY; }
-    const rs = this.rs, ctx = new SamplerContext(true), vol = new Volume(1, this.gen.height, 1, x, this.gen.minY, z);
-    const bound = (sm: Sampler) => new Bound(sm, ctx), q = this.aqFns;
-    const aquifer = this.aquifer(ctx, vol);
-    const dens = bound(this.finalDensity).volume(vol), def = this.defaultBlock;
-    let out = this.gen.minY;
-    for (let y = vol.sizeY - 1; y >= 0; y--) {
-      const by = vol.minY + y; let s = aquifer.computeSubstance(x, by, z, dens[vol.index(0, y, 0)]);
-      if (s < 0) s = def;
-      if (motion ? s === def : s !== 0) { out = by + 1; break; }
-    }
-    release(dens); ctx.dispose();
-    return out;
+    // ChunkGenerator.getFirstFreeHeight: above the top of the base column (WORLD_SURFACE_WG) or its top solid block (the others)
+    const col = this.noiseColumn(x, z);
+    return motion ? col.findTopSolidBlockY() + 1 : col.topBlockY() + 1;
   }
 
-  /** NoiseBasedChunkGenerator.getBaseColumn: the states of a column from the noise and aquifers alone, from the bottom up */
-  baseColumn(x: number, z: number): Uint16Array {
-    // FlatLevelSource.getBaseColumn: the layers from the bottom of the world (the noise range is the same 384 blocks)
-    if (this.flatLayers) { const out = new Uint16Array(this.gen.height); out.set(this.flatLayers.subarray(0, out.length)); return out; }
-    const rs = this.rs, ctx = new SamplerContext(true), vol = new Volume(1, this.gen.height, 1, x, this.gen.minY, z);
-    const bound = (sm: Sampler) => new Bound(sm, ctx), q = this.aqFns;
-    const aquifer = this.aquifer(ctx, vol);
-    const dens = bound(this.finalDensity).volume(vol), def = this.defaultBlock, out = new Uint16Array(vol.sizeY);
-    for (let y = vol.sizeY - 1; y >= 0; y--) { const s = aquifer.computeSubstance(x, vol.minY + y, z, dens[vol.index(0, y, 0)]); out[y] = s < 0 ? def : s; }
+  /**
+   * NoiseBasedChunkGenerator.getBaseColumn: the column of the noise and aquifers alone, from the bottom up: 0 air, SOLID for
+   * the blocks the material rules would decide, else the aquifer's fluid
+   */
+  baseColumn(x: number, z: number): Int32Array { return this.noiseColumn(x, z).blocks; }
+  private noiseColumn(x: number, z: number): TerrainColumn {
+    const fl = this.flatLayers;
+    if (fl) {
+      // FlatLevelSource.getBaseColumn: its layers from the bottom of the world, liquids as they are and the rest solid
+      const col = new TerrainColumn(this.dimMinY, fl.length);
+      for (let i = 0; i < fl.length; i++) { const s = fl[i]; if (s && !this.st.air[s]) { col.blocks[i] = this.st.fluid[s] && this.liquidBlock(s) ? s : SOLID; col.topIndexY = i; } }
+      return col;
+    }
+    const ctx = new SamplerContext(true), vol = new Volume(1, this.gen.height, 1, x, this.gen.minY, z);
+    const aquifer = this.aquifer(ctx, vol), dens = new Bound(this.finalDensity, ctx).volume(vol);
+    const col = new TerrainColumn(vol.minY, vol.sizeY), max = findColumnMaxY(vol, 0, 0, dens, aquifer);
+    prepareColumn(col, vol, 0, 0, dens, aquifer, max, 0, 0);
     release(dens); ctx.dispose();
-    return out;
+    return col;
   }
+  /** a LiquidBlock (water or lava), not a block that merely holds a fluid */
+  private liquidBlock(s: number): boolean { const b = this.blocks.stateBlock[s]; return b === this.blocks.stateBlock[this.water] || b === this.blocks.stateBlock[this.lava]; }
   /** NoiseChunk's aquifer: noise based where the settings enable aquifers, else the plain fluid picker */
   private aquifer(ctx: SamplerContext, vol: Volume): AquiferLike {
     const q = this.aqFns;
@@ -321,42 +322,103 @@ export class TerrainGenerator {
   beardifier: ((cx: number, cz: number) => Sampler | null) | null = null;
 
   // ---------------- terrain
+  /**
+   * NoiseBasedChunkGenerator.buildTerrain (26.4): the noise chunk, the carving mask, then ChunkTerrainBuilder.fillChunk column by
+   * column (noise, material rules and carving at once). `stages`: 1 noise only (the material rule gives stone, as with the surface
+   * disabled), 2 with the material rules, 3 with carvers too.
+   */
   generate(cx: number, cz: number, stages = 3): TerrainResult {
-    const rs = this.rs, st = this.st;
     const biomes = this.chunkBiomes(cx, cz);
     if (this.flatLayers) return this.generateFlat(cx, cz, biomes);
     if (this.debug) return this.generateDebug(cx, cz, biomes);
     const possible = new Set<number>();
     for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) { const b = this.chunkBiomes(cx + dx, cz + dz); for (let i = 0; i < b.length; i++) possible.add(b[i]); }
-    const chunk = new ProtoChunk(cx, cz, st, this.motion, this.dimMinY);
+    const chunk = new ProtoChunk(cx, cz, this.st, this.motion, this.dimMinY);
     const ctx = new SamplerContext(true);
     ctx.beardifier = this.beardifier ? this.beardifier(cx, cz) : null;
     const vol = new Volume(16, this.gen.height, 16, cx << 4, this.gen.minY, cz << 4);
-    const bound = (s: Sampler) => new Bound(s, ctx);
-    const samplers = (fn: DF) => new Bound(rs.compiler.getSampler(fn), ctx);
-    const q = this.aqFns;
+    const samplers = (fn: DF) => new Bound(this.rs.compiler.getSampler(fn), ctx);
+    // NoiseChunk: the aquifer, the final density over the chunk and the top of each column (z outer, x inner)
     const aquifer = this.aquifer(ctx, vol);
-    // doFill
-    const dens = bound(this.finalDensity).volume(vol);
-    const def = this.defaultBlock, blocks = chunk.blocks;
-    for (let z = 0; z < 16; z++) { const bz = vol.minZ + z;
-      for (let x = 0; x < 16; x++) { const bx = vol.minX + x;
-        for (let y = vol.sizeY - 1; y >= 0; y--) {
-          const by = vol.minY + y;
-          let s = aquifer.computeSubstance(bx, by, bz, dens[vol.index(x, y, z)]);
-          if (s < 0) s = def;
-          if (s !== 0) { chunk.set(x, by, z, s); if (aquifer.shouldScheduleFluidUpdate && st.fluid[s]) chunk.markPost(x, by, z); }
+    const dens = new Bound(this.finalDensity, ctx).volume(vol);
+    const maxYs = new Int32Array(256);
+    for (let z = 0; z < 16; z++) for (let x = 0; x < 16; x++) maxYs[x + z * 16] = findColumnMaxY(vol, x, z, dens, aquifer);
+    const mask = stages >= 3 ? this.carvingMask(cx, cz) : null;
+    // NoiseChunk.volumeWithBlocks: up to the highest column (where the rules expect to be asked)
+    let top = -2147483648; for (let i = 0; i < 256; i++) if (maxYs[i] > top) top = maxYs[i];
+    const expected = new Volume(16, Math.max(vol.blockY(top) - vol.minY + 1, 1), 16, vol.minX, vol.minY, vol.minZ);
+    const ev = this.material.evaluator(expected, samplers, this.biomeAt, this.gen, possible, stages < 2);
+    const col = new TerrainColumn(vol.minY, vol.sizeY), minY = this.dimMinY, maxY = this.dimMinY + this.dimHeight - 1;
+    const getMax = (x: number, z: number) => maxYs[Math.min(Math.max(x, 0), 15) + Math.min(Math.max(z, 0), 15) * 16];
+    for (let x = 0; x < 16; x++) {
+      const bx = vol.minX + x;
+      for (let z = 0; z < 16; z++) {
+        const bz = vol.minZ + z;
+        prepareColumn(col, vol, x, z, dens, aquifer, maxYs[x + z * 16], getMax(x + 1, z) - getMax(x - 1, z), getMax(x, z + 1) - getMax(x, z - 1));
+        const initial = col.topBlockY() + 1;
+        // (ChunkAccess.getBiome clamps the height into the chunk)
+        const surfaceBiome = this.biomeAt(bx, Math.min(Math.max(initial, minY), maxY), bz);
+        if (surfaceBiome === this.erodedBadlands) this.material.extendErodedBadlands(col, bx, bz);
+        this.fillColumn(chunk, col, x, z, bx, bz, mask, aquifer, ev.ctx, ev.rule);
+        if (surfaceBiome === this.frozenOcean || surfaceBiome === this.deepFrozenOcean) {
+          // ChunkTerrainBuilder.createBlockColumn: the chunk's blocks, never over a carved block
+          const get = (y: number) => (y < minY || y > maxY ? 0 : chunk.get(x, y, z));
+          const set = (y: number, s: number) => { if (y < minY || y > maxY || (mask && mask.isCarved(x, y, z))) return; chunk.set(x, y, z, s); if (this.st.fluid[s]) chunk.markPost(x, y, z); };
+          this.material.extendFrozenOcean(ev.ctx.getMinSurfaceLevel(), surfaceBiome, get, set, bx, bz, initial);
         }
       }
     }
     release(dens);
-    if (stages >= 2) this.material.buildSurface(chunk, vol, samplers, this.biomeAt, this.gen, possible);
-    if (stages >= 3) this.carve(chunk, aquifer, samplers, cx, cz);
     ctx.dispose();
-    void blocks;
     return { blocks: chunk.blocks, biomes, post: Int32Array.from(chunk.post), wsWG: chunk.wsWG, ofWG: chunk.ofWG, heightmaps: this.primeHeightmaps(chunk.blocks) };
   }
-
+  /** ChunkTerrainBuilder.fillColumn: down the column, the rules for its solid blocks, carving and the fluids of the aquifer */
+  private fillColumn(chunk: ProtoChunk, col: TerrainColumn, x: number, z: number, bx: number, bz: number, mask: CarvingMask | null, aquifer: AquiferLike,
+    ctx: ReturnType<MaterialSystem['evaluator']>['ctx'], rule: (x: number, y: number, z: number) => number) {
+    const st = this.st, minGen = this.dimMinY, maxGen = this.dimMinY + this.dimHeight - 1;
+    ctx.updateXZ(bx, bz, col.gradX, col.gradZ);
+    let solidAbove = 0, fluidHeight = -2147483648, nextCeiling = 2147483647, carvedTop = false;
+    for (let y = col.topIndexY; y >= 0; y--) {
+      const by = col.blockY(y), inRange = by >= minGen && by <= maxGen;
+      const carved = mask !== null && mask.isCarved(x, by, z), nb = col.blocks[y];
+      if (nb === 0) { solidAbove = 0; fluidHeight = -2147483648; carvedTop = carvedTop && carved; }
+      else if (nb !== SOLID) {
+        if (fluidHeight === -2147483648) fluidHeight = by + 1;
+        if (inRange) { chunk.set(x, by, z, nb); if (col.fluidUpdates[y]) chunk.markPost(x, by, z); }
+        carvedTop = carvedTop && carved;
+      } else {
+        if (y <= nextCeiling) nextCeiling = col.ceilingBelow(y);
+        solidAbove++;
+        if (!inRange) continue;
+        const below = y - nextCeiling + 1;
+        ctx.updateY(solidAbove, below, fluidHeight, by);
+        let block = rule(bx, by, bz);
+        if (carved && (block < 0 || !this.uncarvable[block])) {
+          const ab = aquifer.computeSubstance(bx, by, bz, 0.0);
+          if (ab === 0) { carvedTop = carvedTop || solidAbove === 1; continue; }
+          if (ab !== SOLID) { carvedTop = carvedTop || solidAbove === 1; chunk.set(x, by, z, ab); if (aquifer.shouldScheduleFluidUpdate) chunk.markPost(x, by, z); continue; }
+        }
+        if (carvedTop) {
+          if (block >= 0 && this.blocks.stateBlock[block] === this.dirtBlock) { ctx.updateY(1, below, fluidHeight, by); block = rule(bx, by, bz); }
+          carvedTop = false;
+        }
+        if (block >= 0) { chunk.set(x, by, z, block); if (st.fluid[block]) chunk.markPost(x, by, z); }
+      }
+    }
+  }
+  /** NoiseBasedChunkGenerator.generateCarvingMask: the carvers of the chunks around, started in their own biomes */
+  private carvingMask(cx: number, cz: number): CarvingMask | null {
+    const g = this.gen, random = new WorldgenRandom(new LegacyRandom(0n));
+    const mask = new CarvingMask(g.minY + 1, g.minY + g.height - 1 - 7);
+    for (let dx = -8; dx <= 8; dx++) for (let dz = -8; dz <= 8; dz++) {
+      const sx = cx + dx, sz = cz + dz, list = this.carversFor(sx, sz);
+      for (let i = 0; i < list.length; i++) {
+        random.setLargeFeatureSeed(this.seed + BigInt(i), sx, sz);
+        if (list[i].isStartChunk(random)) list[i].carve(g, random, cx, cz, sx, sz, mask);
+      }
+    }
+    return mask.any ? mask : null;
+  }
   /**
    * DebugLevelSource.applyBiomeDecoration: a barrier under every column at y 60, and at y 70 every block state in the order of
    * their ids, one on every other block from the corner at 1, 1 on a square grid (getBlockStateFor)
@@ -370,7 +432,8 @@ export class TerrainGenerator {
       let wx = (cx << 4) + x, wz = (cz << 4) + z;
       if (wx > 0 && wz > 0 && wx % 2 !== 0 && wz % 2 !== 0) {
         wx = Math.trunc(wx / 2); wz = Math.trunc(wz / 2);
-        if (wx <= W && wz <= H) { const i = Math.abs(wx * W + wz); if (i < n && i > 0) chunk.set(x, 70, z, i); }
+        // (26.4: within the grid, no row past its edge)
+        if (wx < W && wz < H) { const i = Math.abs(wx * W + wz); if (i < n && i > 0) chunk.set(x, 70, z, i); }
       }
     }
     return { blocks: chunk.blocks, biomes, post: new Int32Array(0), wsWG: chunk.wsWG, ofWG: chunk.ofWG, heightmaps: this.primeHeightmaps(chunk.blocks) };
@@ -384,36 +447,6 @@ export class TerrainGenerator {
       for (let x = 0; x < 16; x++) for (let z = 0; z < 16; z++) chunk.set(x, y, z, s);
     }
     return { blocks: chunk.blocks, biomes, post: new Int32Array(0), wsWG: chunk.wsWG, ofWG: chunk.ofWG, heightmaps: this.primeHeightmaps(chunk.blocks) };
-  }
-
-  private carve(chunk: ProtoChunk, aquifer: AquiferLike, samplers: (fn: DF) => Bound, cx: number, cz: number) {
-    const g = this.gen, random = new WorldgenRandom(new LegacyRandom(0n));
-    const mask = new CarvingMask(g.minY + 1, g.minY + g.height - 1 - 7);
-    for (let dx = -8; dx <= 8; dx++) for (let dz = -8; dz <= 8; dz++) {
-      const sx = cx + dx, sz = cz + dz, list = this.carversFor(sx, sz);
-      for (let i = 0; i < list.length; i++) {
-        random.setLargeFeatureSeed(this.seed + BigInt(i), sx, sz);
-        if (list[i].isStartChunk(random)) list[i].carve(g, random, cx, cz, sx, sz, mask);
-      }
-    }
-    if (!mask.any) return;
-    const st = this.st, minX = cx << 4, minZ = cz << 4;
-    mask.visit((x, z, bottomY, topY) => {
-      let hasGrass = false; const wx = minX + x, wz = minZ + z;
-      for (let y = topY; y >= bottomY; y--) {
-        const cur = chunk.get(x, y, z);
-        if (this.uncarvable[cur]) continue;
-        if (cur === this.grass || cur === this.mycelium) hasGrass = true;
-        const s = aquifer.computeSubstance(wx, y, wz, 0.0);
-        if (s < 0) continue;
-        chunk.set(x, y, z, s);
-        if (aquifer.shouldScheduleFluidUpdate && st.fluid[s]) chunk.markPost(x, y, z);
-        if (hasGrass && y - 1 >= MIN_Y && chunk.get(x, y - 1, z) === this.dirt) {
-          const top = this.material.topMaterial(chunk, samplers, this.biomeAtUncached, g, x, y - 1, z, wx, wz, st.fluid[s] === 1);
-          if (top >= 0) { chunk.set(x, y - 1, z, top); if (st.fluid[top]) chunk.markPost(x, y - 1, z); }
-        }
-      }
-    });
   }
 
   /** Heightmap.primeHeightmaps for the four final types; values are "first available" y */
@@ -436,5 +469,22 @@ export class TerrainGenerator {
       }
     }
     return [ws, of, mb, mbnl];
+  }
+}
+
+/** NoiseChunk.findColumnMaxY: the index of the highest block of the column that is not air (-1 if none) */
+export function findColumnMaxY(vol: Volume, x: number, z: number, dens: Float32Array, aquifer: AquiferLike): number {
+  const bx = vol.blockX(x), bz = vol.blockZ(z);
+  for (let y = vol.sizeY - 1; y >= 0; y--) if (aquifer.computeSubstance(bx, vol.blockY(y), bz, dens[vol.index(x, y, z)]) !== 0) return y;
+  return -1;
+}
+/** NoiseChunk.prepareColumn: the column's noise blocks from the bottom to its top, and where fluids need an update */
+export function prepareColumn(col: TerrainColumn, vol: Volume, x: number, z: number, dens: Float32Array, aquifer: AquiferLike, maxY: number, gradX: number, gradZ: number) {
+  col.blocks.fill(0); col.fluidUpdates.fill(0);
+  col.topIndexY = maxY; col.gradX = gradX; col.gradZ = gradZ;
+  const bx = vol.blockX(x), bz = vol.blockZ(z);
+  for (let y = 0; y <= maxY; y++) {
+    const s = aquifer.computeSubstance(bx, vol.blockY(y), bz, dens[vol.index(x, y, z)]);
+    if (s !== 0) { col.blocks[y] = s; if (s !== SOLID && aquifer.shouldScheduleFluidUpdate) col.fluidUpdates[y] = 1; }
   }
 }

@@ -239,9 +239,9 @@ export abstract class Screen {
     this.ui?.drawDeferred(g);
   }
   render(g: Gfx, mx: number, my: number, now: number) { this.renderBackground(g); this.renderContent(g, mx, my, now); for (const w of this.widgets) if (w.visible) w.render(g, mx, my, now); this.renderOver(g, mx, my, now); this.renderTooltips(g, mx, my); }
-  /** the tooltip of the button under the pointer (Tooltip, wrapped at 170 units) */
+  /** the tooltip of the button under the pointer (Tooltip, wrapped at 170 units, under the widget: MenuTooltipPositioner) */
   protected renderTooltips(g: Gfx, mx: number, my: number) {
-    for (const w of this.widgets) if ((w instanceof Button || w instanceof Slider) && w.visible && w.tooltip && inside(w, mx, my)) { g.tooltip(g.wrap(w.tooltip, 170), mx, my); return; }
+    for (const w of this.widgets) if ((w instanceof Button || w instanceof Slider) && w.visible && w.tooltip && inside(w, mx, my)) { g.widgetTooltip(g.split(w.tooltip, 170), mx, my, w.x, w.y, w.w, w.h); return; }
   }
   renderContent(_g: Gfx, _mx: number, _my: number, _now: number) {}
   renderOver(_g: Gfx, _mx: number, _my: number, _now: number) {}
@@ -321,6 +321,8 @@ export class UiManager {
   setMouse(clientX: number, clientY: number) { const dpr = this.dpr(); this.mx = (clientX * dpr) / this.scale; this.my = (clientY * dpr) / this.scale; }
   /** Window.calculateScale */
   private calcScale(w: number, h: number, option = this.guiScaleOption) { let s = 1; while (s !== option && s < w && s < h && w / (s + 1) >= 320 && h / (s + 1) >= 240) s++; return s; }
+  /** Window.calculateScale for another option (the debug screen's own scale) */
+  scaleFor(option: number): number { const c = this.canvas, dpr = this.dpr(); return this.calcScale(Math.floor(c.clientWidth * dpr), Math.floor(c.clientHeight * dpr), option); }
   /** the largest GUI scale the window has room for (what Auto picks) */
   maxScale(): number { const c = this.canvas, dpr = this.dpr(); return this.calcScale(Math.floor(c.clientWidth * dpr), Math.floor(c.clientHeight * dpr), 0); }
   open(s: Screen | null) {
@@ -376,9 +378,10 @@ export class UiManager {
     g.cursor = '';
     this.screen?.render(g, this.mx, this.my, now);
     this.updateNarration(now);
+    // (Gui.extractRenderState: the saving indicator and the toasts, then the debug screen, then the captions left for last)
+    this.top?.(g);
     this.overlay?.(g);
     this.drawDeferred(g);
-    this.top?.(g);
     const want = this.screen && this.allowCursorChanges && g.cursor ? g.cursor : 'default';
     if (c.style.cursor !== want) c.style.cursor = want;
   }

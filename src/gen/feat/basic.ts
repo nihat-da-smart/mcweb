@@ -25,8 +25,8 @@ FEATURES.void_start_platform = (D, _c, _r, ox, oy, oz) => {
 };
 
 // ---------------- ores
-function canPlaceOre(D: Core, c: any, target: any, s: number, r: RandomSource, x: number, y: number, z: number): boolean {
-  if (!D.rule(target.target)(s, r, y)) return false;
+/** AbstractOreFeature.checkAirExposure (after the target matched): some chance to skip the check, else no air around */
+function checkAirExposure(D: Core, c: any, r: RandomSource, x: number, y: number, z: number): boolean {
   const discard = f(c.discard_chance_on_air_exposure ?? 0);
   if (discard <= 0) return true;
   if (discard < 1 && r.nextFloat() >= discard) return true;
@@ -34,66 +34,101 @@ function canPlaceOre(D: Core, c: any, target: any, s: number, r: RandomSource, x
   for (let d = 0; d < 6; d++) if (L.isAir(L.get(x + DX[d], y + DY[d], z + DZ[d]))) return false;
   return true;
 }
+/**
+ * OreFeature (26.4): spheres along a line, the ones inside another dropped, then each column of the grid filled once
+ * over the span its spheres cover, bottom up. The first target that matches a block decides it (and the air check).
+ */
 FEATURES.ore = (D, c, r, ox, oy, oz) => {
   const L = D.L, size: number = c.size;
   const dir = f(r.nextFloat() * PI_F), spreadXY = f(size / 8.0), maxRadius = Math.ceil(f(f(f(f(size / 16.0) * 2.0) + 1.0) / 2.0));
   const x0 = ox + Math.sin(dir) * spreadXY, x1 = ox - Math.sin(dir) * spreadXY, z0 = oz + Math.cos(dir) * spreadXY, z1 = oz - Math.cos(dir) * spreadXY;
   const y0 = oy + r.nextIntB(3) - 2, y1 = oy + r.nextIntB(3) - 2;
-  const cs = Math.ceil(spreadXY), xStart = ox - cs - maxRadius, yStart = oy - 2 - maxRadius, zStart = oz - cs - maxRadius, sizeXZ = 2 * (cs + maxRadius), sizeY = 2 * (2 + maxRadius);
+  const cs = Math.ceil(spreadXY), xStart = ox - cs - maxRadius, yStart = oy - 2 - maxRadius, zStart = oz - cs - maxRadius, sizeXZ = 2 * (cs + maxRadius);
+  // LevelReader.anyHeightMatches(OCEAN_FLOOR_WG over the grid, yStart and up)
   let ok = false;
-  probe: for (let xp = xStart; xp <= xStart + sizeXZ; xp++) for (let zp = zStart; zp <= zStart + sizeXZ; zp++) if (yStart <= L.height(OCEAN_FLOOR_WG, xp, zp)) { ok = true; break probe; }
+  probe: for (let xp = xStart; xp <= xStart + sizeXZ - 1; xp++) for (let zp = zStart; zp <= zStart + sizeXZ - 1; zp++) if (L.height(OCEAN_FLOOR_WG, xp, zp) >= yStart) { ok = true; break probe; }
   if (!ok) return false;
   const data = new Float64Array(size * 4);
+  let maxR = 0;
   for (let i = 0; i < size; i++) {
     const step = f(i / size), ss = (r.nextDouble() * size) / 16.0;
     data[i * 4] = lerpD(step, x0, x1); data[i * 4 + 1] = lerpD(step, y0, y1); data[i * 4 + 2] = lerpD(step, z0, z1);
-    data[i * 4 + 3] = (f(sinT(f(PI_F * step)) + 1.0) * ss + 1.0) / 2.0;
+    const rad = (f(sinT(f(PI_F * step)) + 1.0) * ss + 1.0) / 2.0;
+    data[i * 4 + 3] = rad; maxR = Math.max(maxR, rad);
   }
-  for (let a = 0; a < size - 1; a++) {
-    if (data[a * 4 + 3] <= 0) continue;
-    for (let b = a + 1; b < size; b++) {
-      if (data[b * 4 + 3] <= 0) continue;
-      const dx = data[a * 4] - data[b * 4], dy = data[a * 4 + 1] - data[b * 4 + 1], dz = data[a * 4 + 2] - data[b * 4 + 2], dr = data[a * 4 + 3] - data[b * 4 + 3];
-      if (dr * dr > dx * dx + dy * dy + dz * dz) { if (dr > 0) data[b * 4 + 3] = -1; else data[a * 4 + 3] = -1; }
+  // spheres a step apart along the line: one inside a later one goes, a later one inside goes
+  const stepDist = Math.sqrt((x1 - x0) * (x1 - x0) + (y1 - y0) * (y1 - y0) + (z1 - z0) * (z1 - z0)) / size;
+  for (let i = 0; i < size - 1; i++) {
+    if (data[i * 4 + 3] <= 0) continue;
+    const radius = data[i * 4 + 3];
+    for (let j = i + 1; j < size; j++) {
+      const other = data[j * 4 + 3];
+      if (other <= 0) continue;
+      const dist = (j - i) * stepDist, dr = radius - other;
+      if (dr * dr > dist * dist) {
+        if (!(dr > 0)) { data[i * 4 + 3] = -1; break; }
+        data[j * 4 + 3] = -1;
+      }
+      if (dist > maxR) break;
     }
   }
-  const tested = new Uint8Array((sizeXZ + 1) * (sizeY + 1) * (sizeXZ + 1) + 8), targets: any[] = c.targets;
-  let placed = 0;
+  // the span of each column of the grid that the spheres cover
+  const lowY = L.minY, highY = L.topY - 1, gridMaxX = xStart + sizeXZ - 1, gridMaxZ = zStart + sizeXZ - 1;
+  const colMin = new Int32Array(sizeXZ * sizeXZ).fill(2147483647), colMax = new Int32Array(sizeXZ * sizeXZ).fill(-2147483648);
+  let tMinX = sizeXZ, tMaxX = -1, tMinZ = sizeXZ, tMaxZ = -1;
   for (let i = 0; i < size; i++) {
     const rad = data[i * 4 + 3];
     if (rad < 0) continue;
-    const xx = data[i * 4], yy = data[i * 4 + 1], zz = data[i * 4 + 2];
-    const xMin = Math.max(Math.floor(xx - rad), xStart), yMin = Math.max(Math.floor(yy - rad), yStart), zMin = Math.max(Math.floor(zz - rad), zStart);
-    const xMax = Math.max(Math.floor(xx + rad), xMin), yMax = Math.max(Math.floor(yy + rad), yMin), zMax = Math.max(Math.floor(zz + rad), zMin);
+    const rSq = rad * rad, xx = data[i * 4], yy = data[i * 4 + 1], zz = data[i * 4 + 2];
+    const xMin = Math.max(Math.floor(xx - rad), xStart), zMin = Math.max(Math.floor(zz - rad), zStart);
+    const xMax = Math.min(Math.max(Math.floor(xx + rad), xMin), gridMaxX), zMax = Math.min(Math.max(Math.floor(zz + rad), zMin), gridMaxZ);
+    tMinX = Math.min(tMinX, xMin - xStart); tMaxX = Math.max(tMaxX, xMax - xStart); tMinZ = Math.min(tMinZ, zMin - zStart); tMaxZ = Math.max(tMaxZ, zMax - zStart);
     for (let x = xMin; x <= xMax; x++) {
-      const xd = (x + 0.5 - xx) / rad;
-      if (xd * xd >= 1.0) continue;
+      const dx = x + 0.5 - xx, afterX = rSq - dx * dx;
+      if (afterX <= 0) continue;
+      const row = (x - xStart) * sizeXZ - zStart;
+      for (let z = zMin; z <= zMax; z++) {
+        const dz = z + 0.5 - zz, rem = afterX - dz * dz;
+        if (rem <= 0) continue;
+        const half = Math.sqrt(rem);
+        const yLow = Math.max(Math.floor(yy - 0.5 - half) + 1, lowY), yHigh = Math.min(Math.ceil(yy - 0.5 + half) - 1, highY);
+        if (yLow <= yHigh) { const k = row + z; colMin[k] = Math.min(colMin[k], yLow); colMax[k] = Math.max(colMax[k], yHigh); }
+      }
+    }
+  }
+  const targets: any[] = c.targets;
+  let placed = 0;
+  for (let gx = tMinX; gx <= tMaxX; gx++) {
+    const x = xStart + gx, row = gx * sizeXZ;
+    for (let gz = tMinZ; gz <= tMaxZ; gz++) {
+      const k = row + gz, yMin = colMin[k];
+      if (yMin === 2147483647) continue;
+      const yMax = colMax[k], z = zStart + gz;
+      // (WorldGenRegion.ensureCanWrite: inside the region being decorated)
+      if (!L.inRegion(x, z)) continue;
       for (let y = yMin; y <= yMax; y++) {
-        const yd = (y + 0.5 - yy) / rad;
-        if (xd * xd + yd * yd >= 1.0) continue;
-        for (let z = zMin; z <= zMax; z++) {
-          const zd = (z + 0.5 - zz) / rad;
-          if (xd * xd + yd * yd + zd * zd >= 1.0 || L.outsideBuildHeight(y)) continue;
-          // the game indexes a BitSet with x - xStart + (y - yStart) * sizeXZ + (z - zStart) * sizeXZ * sizeY (indices can collide at the far edges)
-          const bit = x - xStart + (y - yStart) * sizeXZ + (z - zStart) * sizeXZ * sizeY;
-          if (tested[bit]) continue;
-          tested[bit] = 1;
-          if (!L.inRegion(x, z)) continue;
-          const s = L.get(x, y, z);
-          for (const t of targets) if (canPlaceOre(D, c, t, s, r, x, y, z)) { L.set(x, y, z, D.state(t.state), false); placed++; break; }
+        const s = L.get(x, y, z);
+        for (const t of targets) {
+          if (D.rule(t.target)(s, r, y)) {
+            if (checkAirExposure(D, c, r, x, y, z)) { L.set(x, y, z, D.state(t.state), false); placed++; }
+            break;
+          }
         }
       }
     }
   }
   return placed > 0;
 };
+/** ScatteredOreFeature: random spots ever further out; the first target that matches decides (then the air check) */
 FEATURES.scattered_ore = (D, c, r, ox, oy, oz) => {
   const L = D.L, tries = r.nextIntB(c.size + 1), targets: any[] = c.targets;
   for (let i = 0; i < tries; i++) {
     const m = Math.min(i, 7);
     const x = ox + roundF(f(f(r.nextFloat() - r.nextFloat()) * m)), y = oy + roundF(f(f(r.nextFloat() - r.nextFloat()) * m)), z = oz + roundF(f(f(r.nextFloat() - r.nextFloat()) * m));
     const s = L.get(x, y, z);
-    for (const t of targets) if (canPlaceOre(D, c, t, s, r, x, y, z)) { L.set(x, y, z, D.state(t.state)); break; }
+    for (const t of targets) {
+      if (D.rule(t.target)(s, r, y)) { if (checkAirExposure(D, c, r, x, y, z)) L.set(x, y, z, D.state(t.state)); break; }
+    }
   }
   return true;
 };

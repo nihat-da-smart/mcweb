@@ -27,7 +27,7 @@ export class Tutorial {
   constructor(private game: Game) {}
   private get step(): TutorialStep { const s = this.game.options.tutorialStep as TutorialStep; return TUTORIAL_STEPS.includes(s) ? s : 'none'; }
   /** Tutorial.key: the key of a binding, in bold */
-  key(name: 'up' | 'left' | 'down' | 'right' | 'jump' | 'attack' | 'inventory'): string { return '§l' + this.game.keyLabel(this.game.options.keys[name]) + '§r'; }
+  key(name: 'up' | 'left' | 'down' | 'right' | 'jump' | 'attack' | 'inventory' | 'otherPlayers'): string { return '§l' + this.game.keyLabel(this.game.options.keys[name]) + '§r'; }
   isSurvival(): boolean { return this.game.survival.mode === 'survival'; }
   toast(icon: ConstructorParameters<typeof TutorialToast>[1], title: string, message: string | null, progressable: boolean): TutorialToast {
     const t = new TutorialToast(this.game.ui.g, icon, title, message, progressable);

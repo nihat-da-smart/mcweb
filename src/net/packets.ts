@@ -1,7 +1,7 @@
-// The packet ids of protocol 777 (Minecraft 26.3), in the order the game registers them (ProtocolInfoBuilder):
+// The packet ids of protocol 778 (Minecraft 26.4), in the order the game registers them (ProtocolInfoBuilder):
 // GameProtocols, ConfigurationProtocols, LoginProtocols, StatusProtocols and HandshakeProtocols.
-export const PROTOCOL_VERSION = 777;
-export const GAME_VERSION = '26.3';
+export const PROTOCOL_VERSION = 778;
+export const GAME_VERSION = '26.4';
 export const HANDSHAKE_SERVERBOUND = [
   'intention',
 ] as const;
@@ -12,10 +12,10 @@ export const STATUS_CLIENTBOUND = [
   'status_response', 'pong_response',
 ] as const;
 export const LOGIN_SERVERBOUND = [
-  'hello', 'key', 'custom_query_answer', 'login_acknowledged', 'cookie_response',
+  'hello', 'key', 'custom_query_answer', 'login_acknowledged', 'cookie_response', 'options_applied',
 ] as const;
 export const LOGIN_CLIENTBOUND = [
-  'login_disconnect', 'hello', 'login_finished', 'login_compression', 'custom_query', 'cookie_request',
+  'login_disconnect', 'key', 'login_finished', 'setup_compression', 'custom_query', 'cookie_request', 'apply_options',
 ] as const;
 export const CONFIGURATION_SERVERBOUND = [
   'client_information', 'cookie_response', 'custom_payload', 'finish_configuration', 'keep_alive', 'pong',
@@ -25,7 +25,7 @@ export const CONFIGURATION_CLIENTBOUND = [
   'cookie_request', 'custom_payload', 'disconnect', 'finish_configuration', 'keep_alive', 'ping', 'reset_chat',
   'registry_data', 'resource_pack_pop', 'resource_pack_push', 'post_effects', 'store_cookie', 'transfer',
   'update_enabled_features', 'update_tags', 'select_known_packs', 'custom_report_details', 'server_links',
-  'clear_dialog', 'show_dialog', 'code_of_conduct',
+  'clear_dialog', 'show_dialog', 'code_of_conduct', 'commands',
 ] as const;
 export const PLAY_SERVERBOUND = [
   'accept_teleportation', 'attack', 'block_entity_tag_query', 'bundle_item_selected', 'change_difficulty',
@@ -35,18 +35,18 @@ export const PLAY_SERVERBOUND = [
   'container_slot_state_changed', 'cookie_response', 'custom_payload', 'debug_subscription_request', 'edit_book',
   'entity_tag_query', 'interact', 'jigsaw_generate', 'keep_alive', 'lock_difficulty', 'move_player_pos',
   'move_player_pos_rot', 'move_player_rot', 'move_player_status_only', 'move_vehicle', 'paddle_boat',
-  'pick_item_from_block', 'pick_item_from_entity', 'ping_request', 'place_recipe', 'player_abilities',
-  'player_action', 'player_command', 'player_input', 'player_loaded', 'pong', 'punch', 'recipe_book_change_settings',
+  'pick_item_from_block', 'pick_item_from_entity', 'ping_request', 'place_recipe', 'player_abilities', 'player_action',
+  'player_command', 'player_input', 'player_loaded', 'pong', 'punch', 'recipe_book_change_settings',
   'recipe_book_seen_recipe', 'rename_item', 'resource_pack', 'seen_advancements', 'select_trade', 'set_beacon',
   'set_carried_item', 'set_command_block', 'set_command_minecart', 'set_creative_mode_slot', 'set_game_rule',
-  'set_jigsaw_block', 'set_structure_block', 'set_test_block', 'sign_update', 'spectator_action',
-  'teleport_to_entity', 'test_instance_block_action', 'use_item_on', 'use_item', 'custom_click_action',
+  'set_jigsaw_block', 'set_structure_block', 'set_test_block', 'sign_update', 'spectator_action', 'teleport_to_entity',
+  'test_instance_block_action', 'use_item_on', 'use_item', 'custom_click_action',
 ] as const;
 export const PLAY_CLIENTBOUND = [
-  'bundle_delimiter', 'add_entity', 'animate', 'award_stats', 'block_changed_ack', 'block_destruction',
-  'block_entity_data', 'block_event', 'block_update', 'boss_event', 'change_difficulty', 'chunk_batch_finished',
-  'chunk_batch_start', 'chunks_biomes', 'clear_titles', 'command_suggestions', 'commands', 'container_close',
-  'container_set_content', 'container_set_data', 'container_set_slot', 'cookie_request', 'cooldown',
+  'bundle_delimiter', 'add_entity', 'add_entity_motion', 'animate', 'award_stats', 'block_changed_ack',
+  'block_destruction', 'block_entity_data', 'block_event', 'block_update', 'boss_event', 'change_difficulty',
+  'chunk_batch_finished', 'chunk_batch_start', 'chunks_biomes', 'clear_titles', 'command_suggestions', 'commands',
+  'container_close', 'container_set_content', 'container_set_data', 'container_set_slot', 'cookie_request', 'cooldown',
   'custom_chat_completions', 'custom_payload', 'damage_event', 'debug/block_value', 'debug/chunk_value',
   'debug/entity_value', 'debug/event', 'debug_sample', 'delete_chat', 'disconnect', 'disguised_chat', 'entity_event',
   'entity_position_sync', 'explode', 'add_transient_block', 'forget_level_chunk', 'game_event', 'game_rule_values',

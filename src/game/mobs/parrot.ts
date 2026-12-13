@@ -11,26 +11,31 @@ import { F } from '../../shared/stateinfo';
 const f = Math.fround;
 /** Parrot.Variant (the texture of gray is "grey") */
 export const PARROT_VARIANTS = ['red_blue', 'blue', 'green', 'yellow_blue', 'gray'];
-/** Parrot.MOB_SOUND_MAP: the mobs a parrot imitates (a cave spider sounds like a spider, a happy ghast like nothing) */
+/**
+ * Parrot.MOB_SOUND_MAP (26.4, in its order): the mobs a parrot imitates (a cave spider sounds like a spider; the frostbite
+ * new, the happy ghast gone)
+ */
 const IMITATES: Record<string, string> = {};
-for (const t of ['blaze', 'bogged', 'breeze', 'camel_husk', 'creaking', 'creeper', 'drowned', 'elder_guardian', 'ender_dragon', 'endermite', 'evoker', 'ghast', 'guardian', 'hoglin', 'husk', 'illusioner', 'magma_cube', 'parched', 'phantom', 'piglin', 'piglin_brute', 'pillager', 'ravager', 'shulker', 'silverfish', 'skeleton', 'slime', 'spider', 'stray', 'vex', 'vindicator', 'warden', 'witch', 'wither', 'wither_skeleton', 'zoglin', 'zombie', 'zombie_horse', 'zombie_nautilus', 'zombie_villager']) IMITATES[t] = 'entity.parrot.imitate.' + t;
-IMITATES.cave_spider = 'entity.parrot.imitate.spider'; IMITATES.happy_ghast = '';
-const IMITATED = Object.keys(IMITATES);
+for (const t of ['blaze', 'bogged', 'breeze', 'camel_husk', 'cave_spider', 'creaking', 'creeper', 'drowned', 'elder_guardian', 'ender_dragon', 'endermite', 'evoker', 'frostbite', 'ghast', 'guardian', 'hoglin', 'husk', 'illusioner', 'magma_cube', 'parched', 'phantom', 'piglin', 'piglin_brute', 'pillager', 'ravager', 'shulker', 'silverfish', 'skeleton', 'slime', 'spider', 'stray', 'vex', 'vindicator', 'warden', 'witch', 'wither', 'wither_skeleton', 'zoglin', 'zombie', 'zombie_horse', 'zombie_nautilus', 'zombie_villager']) IMITATES[t] = 'entity.parrot.imitate.' + (t === 'cave_spider' ? 'spider' : t);
+/** MOB_SOUND_MAP.values(), what a random imitation is picked from */
+const IMITATED = Object.values(IMITATES);
 type Rnd = { int(n: number): number; float(): number };
 /** Parrot.getPitch */
 export const parrotPitch = (r: Rnd) => (r.float() - r.float()) * 0.2 + 1;
 /** Parrot.getAmbient: one time in a thousand (not on Peaceful) a random imitation instead of its own call */
 export function parrotAmbient(r: Rnd, peaceful: boolean): string {
-  if (!peaceful && r.int(1000) === 0) return IMITATES[IMITATED[r.int(IMITATED.length)]] || '';
+  if (!peaceful && r.int(1000) === 0) return IMITATED[r.int(IMITATED.length)];
   return 'entity.parrot.ambient';
 }
-/** Parrot.imitateNearbyMobs: half the time, the call of one of the mobs it knows within twenty blocks of a box */
-export function imitateNearby(w: MobWorld, r: Rnd, box: number[], x: number, y: number, z: number): boolean {
-  if (r.int(2) !== 0) return false;
-  const near = w.mobs.filter((o) => { if (!o.alive || !(o.def.type in IMITATES)) return false; const q = o.box(); return q[3] > box[0] - 20 && q[0] < box[3] + 20 && q[4] > box[1] - 20 && q[1] < box[4] + 20 && q[5] > box[2] - 20 && q[2] < box[5] + 20; });
+/**
+ * Parrot.imitateNearbyMobs: a parrot alive and not silenced, half the time, makes the call of one of the mobs it knows within
+ * twenty blocks of its box (26.4: of those not silenced themselves)
+ */
+export function imitateNearby(w: MobWorld, r: Rnd, box: number[], x: number, y: number, z: number, silent = false): boolean {
+  if (silent || r.int(2) !== 0) return false;
+  const near = w.mobs.filter((o) => { if (!o.alive || o.data.silent || !(o.def.type in IMITATES)) return false; const q = o.box(); return q[3] > box[0] - 20 && q[0] < box[3] + 20 && q[4] > box[1] - 20 && q[1] < box[4] + 20 && q[5] > box[2] - 20 && q[2] < box[5] + 20; });
   if (!near.length) return false;
-  const s = IMITATES[near[r.int(near.length)].def.type];
-  if (s) w.sound(s, x, y, z, 0.7, parrotPitch(r));
+  w.sound(IMITATES[near[r.int(near.length)].def.type], x, y, z, 0.7, parrotPitch(r));
   return true;
 }
 
@@ -61,7 +66,7 @@ export class Parrot extends Mob {
   protected aiStep() {
     const j = this.jukebox, w = this.world;
     if (!j || (j[0] + 0.5 - this.x) ** 2 + (j[1] + 0.5 - this.y) ** 2 + (j[2] + 0.5 - this.z) ** 2 >= 3.46 * 3.46 || w.blocks.name(w.getState(j[0], j[1], j[2])) !== 'jukebox') { this.party = false; this.jukebox = null; }
-    if (this.rnd.int(400) === 0) imitateNearby(w, this.rnd, this.box(), this.x, this.y, this.z);
+    if (this.rnd.int(400) === 0) imitateNearby(w, this.rnd, this.box(), this.x, this.y, this.z, !!this.data.silent);
     super.aiStep();
     // calculateFlapping: the wings beat faster in the air, and a fall is slowed
     this.oFlap = this.flap; this.oFlapSpeed = this.flapSpeed;
@@ -169,7 +174,7 @@ export function parrot(): MobDef {
       const p = m as Parrot;
       m.moveCtl = new FlyingMoveControl(m, 10, false); m.nav.setFlying(); m.nav.canFloat = true;
       // the pathfinding costs it is given: no fire nearby, no cocoa
-      m.malusOverride.set(PT.FIRE_IN_NEIGHBOR, -1); m.malusOverride.set(PT.FIRE, -1); m.malusOverride.set(PT.COCOA, -1);
+      m.malusOverride.set(PT.FIRE_IN_NEIGHBOR, -1); m.malusOverride.set(PT.FIRE, -1); m.malusOverride.set(PT.AVOID_IN_AIR, -1);
       m.goals.add(0, new TamePanicGoal(m, 1.25)); m.goals.add(0, new FloatGoal(m)); m.goals.add(1, new LookAtPlayerGoal(m, 8)); m.goals.add(2, new SitWhenOrderedToGoal(m));
       m.goals.add(2, new FollowOwnerGoal(m, 1.0, 5, 1)); m.goals.add(2, new ParrotWanderGoal(p)); m.goals.add(3, new LandOnShoulderGoal(p)); m.goals.add(3, new FollowMobGoal(m, 1.0, 3, 7));
     },

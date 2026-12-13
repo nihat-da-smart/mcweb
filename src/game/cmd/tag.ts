@@ -44,9 +44,12 @@ export function javaLong(d: number): bigint {
 }
 const floor = (d: number) => javaInt(Math.floor(d));
 export function intValue(t: NumericTag): number { return t.t === 'long' ? Number(BigInt.asIntN(32, t.v)) : t.t === 'float' || t.t === 'double' ? floor(t.v) : t.v; }
-export function longValue(t: NumericTag): bigint { return t.t === 'long' ? t.v : t.t === 'float' ? javaLong(t.v) : t.t === 'double' ? javaLong(Math.floor(t.v)) : BigInt(t.v); }
-export const shortValue = (t: NumericTag): number => (t.t === 'byte' || t.t === 'short' ? t.v : (intValue(t) << 16) >> 16);
-export const byteValue = (t: NumericTag): number => (t.t === 'byte' ? t.v : (intValue(t) << 24) >> 24);
+// (26.4: a float's long is its floor too, and a decimal's short and byte are held to their range, not cut to their low bits:
+// Shorts.saturatedCast and SignedBytes.saturatedCast of the floor)
+export function longValue(t: NumericTag): bigint { return t.t === 'long' ? t.v : t.t === 'float' || t.t === 'double' ? javaLong(Math.floor(t.v)) : BigInt(t.v); }
+const saturated = (d: number, lo: number, hi: number) => { const v = Number(javaLong(Math.floor(d))); return v < lo ? lo : v > hi ? hi : v; };
+export const shortValue = (t: NumericTag): number => (t.t === 'byte' || t.t === 'short' ? t.v : t.t === 'float' || t.t === 'double' ? saturated(t.v, -32768, 32767) : (intValue(t) << 16) >> 16);
+export const byteValue = (t: NumericTag): number => (t.t === 'byte' ? t.v : t.t === 'float' || t.t === 'double' ? saturated(t.v, -128, 127) : (intValue(t) << 24) >> 24);
 export const doubleValue = (t: NumericTag): number => (t.t === 'long' ? Number(t.v) : t.v);
 export const floatValue = (t: NumericTag): number => Math.fround(doubleValue(t));
 

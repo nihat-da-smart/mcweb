@@ -1,6 +1,7 @@
 // Boats: AbstractBoat with Boat, Raft, ChestBoat and ChestRaft (every wood), ported method by method from the game. Like the
 // minecarts, the movement needs nothing but the blocks and whoever is near, so the node tests can compare it with the real
 // server.
+import { movesTouch, recordMove, finalMoves } from '../shared/fall';
 import type { Blocks } from '../shared/blocks';
 import { type StateInfo, F } from '../shared/stateinfo';
 import { collectBoxes, collideWithShapes, type BlockReader } from './mobs/physics';
@@ -42,8 +43,14 @@ export interface Boat {
   id: number; item: string; wood: string; chest: boolean; raft: boolean;
   /** Entity.portalCooldown */
   portalCooldown?: number;
+  /** Entity.extinguishSoundCooldown (26.4) */
+  extinguishCooldown?: number;
+  /** destroyed by a player's own blow (ContainerEntity.chestVehicleDestroyed) */
+  byPlayer?: boolean;
   x: number; y: number; z: number; xo: number; yo: number; zo: number; vx: number; vy: number; vz: number; yRot: number; yRotO: number;
   onGround: boolean; hCollision: boolean; vCollision: boolean; fallDistance: number;
+  /** Entity.movementThisTick (from, to, the movement asked for, nine numbers a move) */
+  moves?: number[];
   /** VehicleEntity: the wobble after a hit and the damage that adds up to breaking it */
   hurtTime: number; hurtDir: number; damage: number; dead: boolean; age: number;
   /** AbstractBoat.status and oldStatus (-1 before the first tick), the water level they found, the friction of the ground */
@@ -82,6 +89,8 @@ export interface BoatHost {
   random(): number;
   /** a block tag */
   tag(state: number, tag: string): boolean;
+  /** the dimension's gameplay/fast_lava (lava pushes harder) */
+  fastLava?(): boolean;
   /** the lowest y of the dimension (Entity.checkBelowWorld) */
   minY?: number;
   /** it rains on the boat (Entity.isInRain) */
@@ -192,8 +201,10 @@ export class Boats {
     this.floatBoat(b);
     if (this.controller(b)) this.controlBoat(b);
     this.move(b, b.vx, b.vy, b.vz); if (b.dead) return;
-    // (applyEffectsFromBlocks twice, as the game does)
+    // (applyEffectsFromBlocks twice, as the game does: the first counts the fall, the second, from where the tick started to
+    // here, does not)
     this.effects(b); if (b.dead) return;
+    this.boatFall(b);
     this.effects(b); if (b.dead) return;
     this.tickBubbleColumn(b);
     for (let i = 0; i <= 1; i++) {
@@ -226,7 +237,6 @@ export class Boats {
     this.updateFluids(b);
     if (b.fire > 0) { if (b.fire % 20 === 0 && !b.inLava) this.hurt(b, 1, false, null); b.fire--; }
     if (b.dead) return;
-    if (b.inLava) b.fallDistance *= 0.5;
     if (b.y < (this.h.minY ?? -64) - 64) { this.discard(b, false); return; }
     b.firstTick = false;
     this.h.leashTick?.(b);
@@ -236,7 +246,7 @@ export class Boats {
     const info = this.h.info, bb = this.box(b), q = [bb[0] + 0.001, bb[1] + 0.001, bb[2] + 0.001, bb[3] - 0.001, bb[4] - 0.001, bb[5] - 0.001];
     const x0 = Math.floor(q[0]), y0 = Math.floor(q[1]), z0 = Math.floor(q[2]), x1 = Math.ceil(q[3]) - 1, y1 = Math.ceil(q[4]) - 1, z1 = Math.ceil(q[5]) - 1;
     const eyeY = b.y + BOAT_HEIGHT, ex = Math.floor(b.x), ez = Math.floor(b.z);
-    let wh = 0, lh = 0, eye = false, ch = 0, fx = 0, fy = 0, fz = 0, count = 0;
+    let wh = 0, lh = 0, eye = false, ch = 0, fx = 0, fy = 0, fz = 0, count = 0, lch = 0, lfx = 0, lfy = 0, lfz = 0, lcount = 0;
     for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) {
       const s = this.state(x, y, z), fl = info.fluid[s], kind = fl & 3; if (!kind) continue;
       const height = (info.fluid[this.state(x, y + 1, z)] & 3) === kind ? 1 : f((fl >> 4) / 9), top = y + height;
@@ -247,51 +257,53 @@ export class Boats {
         // (the current of each block, weaker in shallow water)
         const v = this.flow(x, y, z); ch = Math.max(wh, ch);
         const sc = ch < 0.4 ? ch : 1; fx += v[0] * sc; fy += v[1] * sc; fz += v[2] * sc; count++;
-      } else lh = Math.max(top - bb[1], lh);
-    }
-    b.inWater = wh > 0; b.eyeInWater = eye; b.inLava = !b.firstTick && lh > 0;
-    if (b.inWater) {
-      b.fallDistance = 0;
-      if (!b.wasTouchingWater && !b.firstTick) this.h.onSplash?.(b);
-    }
-    b.wasTouchingWater = b.inWater;
-    // CurrentAccumulator.applyTo: the summed flow turned into a push of 0.014 (at least 0.0045 for a boat at rest)
-    if (b.inWater && count !== 0 && !(fx * fx + fy * fy + fz * fz < f(1.0e-5))) {
-      const l = Math.sqrt(fx * fx + fy * fy + fz * fz);
-      let ix = 0, iy = 0, iz = 0; if (!(l < f(1.0e-5))) { ix = (fx / l) * 0.014; iy = (fy / l) * 0.014; iz = (fz / l) * 0.014; }
-      if (Math.abs(b.vx) < 0.003 && Math.abs(b.vz) < 0.003 && Math.sqrt(ix * ix + iy * iy + iz * iz) < f(0.0045)) {
-        const il = Math.sqrt(ix * ix + iy * iy + iz * iz);
-        if (il < f(1.0e-5)) { ix = 0; iy = 0; iz = 0; } else { ix = (ix / il) * f(0.0045); iy = (iy / il) * f(0.0045); iz = (iz / il) * f(0.0045); }
+      } else {
+        lh = Math.max(top - bb[1], lh);
+        const v = this.flow(x, y, z, 2); lch = Math.max(lh, lch);
+        const sc = lch < 0.4 ? lch : 1; lfx += v[0] * sc; lfy += v[1] * sc; lfz += v[2] * sc; lcount++;
       }
-      b.vx += ix; b.vy += iy; b.vz += iz;
     }
+    b.inWater = wh > 0; b.eyeInWater = eye; b.inLava = lh > 0;
+    if (b.inWater && !b.wasTouchingWater && !b.firstTick) this.h.onSplash?.(b);
+    b.wasTouchingWater = b.inWater;
+    // EntityFluidInteraction.applyCurrentsTo (26.4): each fluid's summed flow, normalised, at its flow scale (water 0.014,
+    // lava 0.0023333333 or 0.007 where it is fast), the pushes added; a push too small to move a boat at rest is made 0.0045
+    let ix = 0, iy = 0, iz = 0;
+    const add = (n: number, ax: number, ay: number, az: number, scale: number) => {
+      const l2 = ax * ax + ay * ay + az * az; if (n === 0 || l2 < f(1.0e-5)) return;
+      const l = Math.sqrt(l2); ix += (ax / l) * scale; iy += (ay / l) * scale; iz += (az / l) * scale;
+    };
+    add(count, fx, fy, fz, 0.014); add(lcount, lfx, lfy, lfz, this.h.fastLava?.() ? 0.007 : f(0.0023333333));
+    const il = Math.sqrt(ix * ix + iy * iy + iz * iz);
+    if ((b.vx + ix) * (b.vx + ix) + (b.vz + iz) * (b.vz + iz) < 9.0e-6 && il > f(1.0e-5) && il < f(0.0045)) { ix = (ix / il) * f(0.0045); iy = (iy / il) * f(0.0045); iz = (iz / il) * f(0.0045); }
+    b.vx += ix; b.vy += iy; b.vz += iz;
     // lava: Entity.lavaIgnite and lavaHurt (each time the blocks act on it, twice a tick for a boat; see effects)
   }
   /** FlowingFluid.getFlow for water */
-  private flow(x: number, y: number, z: number): number[] {
+  private flow(x: number, y: number, z: number, kind = 1): number[] {
     const info = this.h.info, own = f((info.fluid[this.state(x, y, z)] >> 4) / 9);
     let fx = 0, fz = 0;
-    const hOf = (s: number) => ((info.fluid[s] & 3) === 1 ? f((info.fluid[s] >> 4) / 9) : 0);
+    const hOf = (s: number) => ((info.fluid[s] & 3) === kind ? f((info.fluid[s] >> 4) / 9) : 0);
     for (const [dx, dz] of [[0, -1], [0, 1], [-1, 0], [1, 0]]) {
       const s = this.state(x + dx, y, z + dz), k = info.fluid[s] & 3;
-      if (!(k === 0 || k === 1)) continue;
+      if (!(k === 0 || k === kind)) continue;
       let hh = hOf(s), dist = 0;
       if (hh === 0) {
-        if (!this.blocksMotion(s)) { const bs = this.state(x + dx, y - 1, z + dz), bk = info.fluid[bs] & 3; if (bk === 0 || bk === 1) { hh = hOf(bs); if (hh > 0) dist = own - (hh - f(0.8888889)); } }
+        if (!this.blocksMotion(s)) { const bs = this.state(x + dx, y - 1, z + dz), bk = info.fluid[bs] & 3; if (bk === 0 || bk === kind) { hh = hOf(bs); if (hh > 0) dist = own - (hh - f(0.8888889)); } }
       } else if (hh > 0) dist = own - hh;
       if (dist !== 0) { fx += dx * dist; fz += dz * dist; }
     }
     let fy = 0;
     if (info.fluid[this.state(x, y, z)] & 8) {
       for (const [dx, dz] of [[0, -1], [0, 1], [-1, 0], [1, 0]]) {
-        if (this.solidFace(this.state(x + dx, y, z + dz)) || this.solidFace(this.state(x + dx, y + 1, z + dz))) { const l = Math.hypot(fx, fz); if (l >= f(1.0e-5)) { fx /= l; fz /= l; } else { fx = 0; fz = 0; } fy = -6; break; }
+        if (this.solidFace(this.state(x + dx, y, z + dz), kind) || this.solidFace(this.state(x + dx, y + 1, z + dz), kind)) { const l = Math.hypot(fx, fz); if (l >= f(1.0e-5)) { fx /= l; fz /= l; } else { fx = 0; fz = 0; } fy = -6; break; }
       }
     }
     const l = Math.sqrt(fx * fx + fy * fy + fz * fz);
     return l < f(1.0e-5) ? [0, 0, 0] : [fx / l, fy / l, fz / l];
   }
   private blocksMotion(s: number): boolean { return (this.h.info.flags[s] & F.SOLID) !== 0; }
-  private solidFace(s: number): boolean { const info = this.h.info; if ((info.fluid[s] & 3) === 1) return false; return (info.flags[s] & F.SOLID) !== 0 && info.collision[s] === 1; }
+  private solidFace(s: number, kind = 1): boolean { const info = this.h.info; if ((info.fluid[s] & 3) === kind) return false; return (info.flags[s] & F.SOLID) !== 0 && info.collision[s] === 1; }
 
   // ---------------- AbstractBoat's own state of the water
   /** AbstractBoat.getStatus */
@@ -425,7 +437,7 @@ export class Boats {
       m = collideWithShapes(dx, dy, dz, bb, scratch);
     }
     const len = m[0] * m[0] + m[1] * m[1] + m[2] * m[2];
-    if (len > 1.0e-7 || dx * dx + dy * dy + dz * dz - len < 1.0e-7) { b.x += m[0]; b.y += m[1]; b.z += m[2]; }
+    if (len > 1.0e-7 || dx * dx + dy * dy + dz * dz - len < 1.0e-7) { recordMove(b.moves ??= [], b.x, b.y, b.z, b.x + m[0], b.y + m[1], b.z + m[2], dx, dy, dz); b.x += m[0]; b.y += m[1]; b.z += m[2]; }
     const eq = f(1.0e-5), xc = !(Math.abs(m[0] - dx) < eq), zc = !(Math.abs(m[2] - dz) < eq);
     b.hCollision = xc || zc;
     const moved = Math.abs(dy) > 0;
@@ -434,10 +446,6 @@ export class Boats {
     b.onGround = below;
     this.checkSupport(b, below, m);
     const ep = this.onPos(b, 0.2), effect = this.state(ep[0], ep[1], ep[2]);
-    // AbstractBoat.checkFallDamage: a boat takes no harm from a fall, it only keeps count of it
-    b.lastYd = b.vy;
-    if (b.onGround) b.fallDistance = 0;
-    else if (!this.isWater(Math.floor(b.x), Math.floor(b.y) - 1, Math.floor(b.z)) && m[1] < 0) b.fallDistance -= m[1];
     if (b.dead) return;
     // Entity.restituteMovementAfterCollisions: what hits a wall stops; off a slime block (or a bed) it bounces up
     if ((moved && b.vCollision) || b.hCollision) {
@@ -520,6 +528,24 @@ export class Boats {
    * Entity.applyEffectsFromBlocks for a boat: what it stands on and what it is in. Bubble columns hold it up or pull it
    * down, cactus and fire hurt it, lava breaks it, cobwebs and powder snow catch it, pressure plates feel it.
    */
+  /**
+   * Entity.applyEffectsFromBlocks, the part about falls (26.4): the moves of the tick (feet through a fall_damage_resetting
+   * block end the fall, water touched counts), the drop added and scaled by the fluids (water ends it, lava halves it), then
+   * AbstractBoat.checkFallDamage: the vertical speed is kept (lastYd) and on the ground the count ends; a boat takes no harm
+   */
+  private boatFall(b: Boat) {
+    const h = this.h, info = h.info;
+    const list = finalMoves(b.moves ??= [], b.xo, b.yo, b.zo, b.x, b.y, b.z);
+    const r = movesTouch(list, (x, y, z) => this.box({ x, y, z }), (x, y, z) => this.state(x, y, z), info.fluid,
+      (x, y, z) => ((info.fluid[this.state(x, y + 1, z)] & 3) === 1 ? 1 : f((info.fluid[this.state(x, y, z)] >> 4) / 9)), (st) => this.resetting(st), () => { b.fallDistance = 0; });
+    b.moves.length = 0;
+    if (r.dy < 0) b.fallDistance -= r.dy;
+    b.fallDistance *= r.water || b.inWater ? 0 : b.inLava ? 0.5 : 1;
+    b.lastYd = b.vy;
+    // (a boat never rides anything here: Entity.isPassenger)
+    if (b.onGround) b.fallDistance = 0;
+  }
+  private resetting(st: number): boolean { return this.h.tag(st, 'fall_damage_resetting'); }
   private effects(b: Boat) {
     const h = this.h, info = h.info;
     if (b.onGround) {
@@ -530,6 +556,7 @@ export class Boats {
     }
     const bb = this.box(b), e = f(1.0e-5), q = [bb[0] + e, bb[1] + e, bb[2] + e, bb[3] - e, bb[4] - e, bb[5] - e];
     const wasOnFire = b.fire > 0;
+    b.extinguishCooldown = (b.extinguishCooldown ?? 0) - 1;
     let lava = false, fire = 0, cactus = false;
     for (let x = Math.floor(q[0]); x <= Math.floor(q[3]); x++) for (let y = Math.floor(q[1]); y <= Math.floor(q[4]); y++) for (let z = Math.floor(q[2]); z <= Math.floor(q[5]); z++) {
       const s = this.state(x, y, z); if (s === 0) continue;
@@ -559,7 +586,8 @@ export class Boats {
     if (b.dead) return;
     // water and rain put a fire out
     if (b.fire > 0 && (b.inWater || h.inRain?.(b))) b.fire = 0;
-    if (wasOnFire && b.fire <= 0) h.onSound?.('entity.generic.extinguish_fire', b.x, b.y, b.z, 0.7, 1.6 + (h.random() - h.random()) * 0.4);
+    // (Entity.playEntityOnFireExtinguishedSound, 26.4: at most once a second)
+    if (wasOnFire && b.fire <= 0 && b.extinguishCooldown <= 0) { b.extinguishCooldown = 20; h.onSound?.('entity.generic.extinguish_fire', b.x, b.y, b.z, 0.7, 1.6 + (h.random() - h.random()) * 0.4); }
   }
   /** Entity.makeStuckInBlock */
   private stick(b: Boat, m: number[]) { b.fallDistance = 0; b.stuck = m; }
@@ -669,13 +697,14 @@ export class Boats {
 
   // ---------------- harm
   /** VehicleEntity.hurtServer: the hits add up, past 40 it breaks; a creative player's blow takes it away at once. True: it was hurt */
-  hurt(b: Boat, damage: number, creative: boolean, by: unknown): boolean {
+  hurt(b: Boat, damage: number, creative: boolean, by: unknown, direct = false): boolean {
     if (b.dead) return true;
     b.hurtDir = -b.hurtDir; b.hurtTime = 10;
     b.damage = f(b.damage + f(damage * 10));
     this.h.onHurt?.(b, by);
     if (creative || !(b.damage > 40)) { if (creative) this.discard(b, false); }
-    else this.discard(b, true);
+    // (ContainerEntity.chestVehicleDestroyed: a player's own blow, DamageSource.getDirectEntity, angers the piglins about)
+    else { b.byPlayer = direct && (by as { isPlayer?: boolean } | null)?.isPlayer === true; this.discard(b, true); }
     return true;
   }
   /** VehicleEntity.destroy (kill, the boat item) or Entity.discard; either way the passengers get out and a chest spills */

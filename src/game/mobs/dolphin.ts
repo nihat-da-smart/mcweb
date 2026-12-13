@@ -14,6 +14,7 @@ const f = Math.fround, RAD = 180 / Math.PI, DEG = Math.PI / 180;
 const wrap = (a: number) => { a %= 360; if (a >= 180) a -= 360; if (a < -180) a += 360; return a; };
 const towards = (from: number, to: number, max: number) => from + Math.min(Math.max(wrap(to - from), -max), max);
 const isWater = (w: MobWorld, x: number, y: number, z: number) => (w.info.fluid[w.getState(Math.floor(x), Math.floor(y), Math.floor(z))] & 3) === 1;
+const isWaterSource = (w: MobWorld, x: number, y: number, z: number) => (w.info.fluid[w.getState(Math.floor(x), Math.floor(y), Math.floor(z))] & 7) === 5;
 
 /**
  * SmoothSwimmingMoveControl: under water it turns towards the waypoint a little at a time (pitch included) and swims at
@@ -85,14 +86,14 @@ export class BreathAirGoal extends Goal {
   }
   tick() { const m = this.mob; this.findAir(); m.moveRelative(0.02, m.xxa, m.yya, m.zza); m.move(m.vx, m.vy, m.vz); }
 }
-/** TryFindLiquidGoal: on dry ground, towards water within two blocks */
+/** TryFindLiquidGoal: on dry ground, towards water within two blocks (26.4: sources of it, FluidState.isSourceOfType) */
 export class TryFindLiquidGoal extends Goal {
   constructor(private mob: Mob) { super(); }
-  canUse() { const m = this.mob; return m.onGround && !isWater(m.world, m.x, m.y, m.z); }
+  canUse() { const m = this.mob; return m.onGround && !isWaterSource(m.world, m.x, m.y, m.z); }
   start() {
     const m = this.mob, w = m.world;
     for (let y = Math.floor(m.y - 2); y <= Math.floor(m.y); y++) for (let x = Math.floor(m.x - 2); x <= Math.floor(m.x + 2); x++) for (let z = Math.floor(m.z - 2); z <= Math.floor(m.z + 2); z++) {
-      if (isWater(w, x, y, z)) { m.moveCtl.setWanted(x, y, z, 1); return; }
+      if (isWaterSource(w, x, y, z)) { m.moveCtl.setWanted(x, y, z, 1); return; }
     }
   }
 }

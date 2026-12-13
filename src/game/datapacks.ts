@@ -32,7 +32,7 @@ export interface PackData {
 export const WORLD_REGISTRIES = ['dialog', 'enchantment', 'jukebox_song', 'trim_material', 'trim_pattern', 'painting_variant', 'banner_pattern', 'instrument', 'villager_trade', 'trade_set', 'trial_spawner', 'sulfur_cube_archetype', 'damage_type', 'chat_type',
   'wolf_variant', 'wolf_sound_variant', 'cat_variant', 'cat_sound_variant', 'pig_variant', 'pig_sound_variant', 'cow_variant', 'cow_sound_variant', 'chicken_variant', 'chicken_sound_variant', 'frog_variant', 'zombie_nautilus_variant',
   'test_instance', 'test_environment'];
-export const WORLD_TAGS = ['dialog', 'enchantment', 'painting_variant', 'banner_pattern', 'instrument', 'villager_trade', 'damage_type'];
+export const WORLD_TAGS = ['dialog', 'enchantment', 'painting_variant', 'banner_pattern', 'instrument', 'villager_trade', 'damage_type', 'mob_effect'];
 const WORLD_PATTERN = [...WORLD_REGISTRIES, ...WORLD_TAGS.map((t) => 'tags\\/' + t)].join('|');
 /** the world generation files of a pack (read as a world opens: the registries of its generator) */
 const WORLDGEN_FILE = /^data\/([^/]+)\/(worldgen\/(?:biome|block_state_provider|carver|density_function|feature|material_condition|material_rule|multi_noise_biome_source_parameter_list|noise|noise_settings|placed_feature|processor_list|structure|structure_set|template_pool)|dimension|dimension_type|tags\/worldgen\/biome|tags\/worldgen\/structure|tags\/worldgen\/feature)\/(.+)\.json$/;

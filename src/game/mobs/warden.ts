@@ -10,7 +10,7 @@ import { BrainMob, trackBlock, trackEntity } from './piglin';
 import { PT } from './path';
 import { BYPASSES_INVULNERABILITY, IS_PROJECTILE } from '../combat';
 import { F } from '../../shared/stateinfo';
-import { newVibData, isLiving, type VibData, type VibUser, type GListener, type GSource, type Vibrations } from '../vibrations';
+import { newVibData, isLiving, responsible, type VibData, type VibUser, type GListener, type GSource, type Vibrations } from '../vibrations';
 
 const f = Math.fround;
 const DEG = Math.PI / 180;
@@ -258,10 +258,11 @@ export class Warden extends BrainMob {
         } else this.increaseAngerAt(owner, 10, true);
       }
       M.set('recent_projectile', true, 100);
-    } else this.increaseAngerAt(isLiving(src) ? src : null);
+    } else this.increaseAngerAt(responsible(src));
     if (this.angerLevel() !== 2) {
-      const act = this.anger.top();
-      if (owner || !act || act === src) this.setDisturbanceLocation(sx, sy, sz);
+      // (26.4: the one behind it, getLastDamagingEntity, is the one that counts)
+      const act = this.anger.top(), resp = responsible(src) ?? src;
+      if (owner || !act || act === resp) this.setDisturbanceLocation(sx, sy, sz);
     }
   }
 

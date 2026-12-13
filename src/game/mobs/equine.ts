@@ -25,8 +25,11 @@ const FOODS: Record<string, [number, number, number]> = {
   wheat: [2, 20, 3], sugar: [1, 30, 3], hay_block: [20, 180, 0], apple: [3, 60, 3], red_mushroom: [3, 0, 3], carrot: [3, 60, 3], golden_carrot: [4, 60, 5],
   golden_apple: [10, 240, 10], enchanted_golden_apple: [10, 240, 10],
 };
-/** AbstractHorse.isWoodSoundType: the step sounds of wood, nether wood, stems, cherry and bamboo wood */
-const WOOD_STEPS = new Set(['block.wood.step', 'block.nether_wood.step', 'block.stem.step', 'block.cherry_wood.step', 'block.bamboo_wood.step']);
+/**
+ * the block sound sets of the tag sounds_wooden (26.4; before, AbstractHorse.isWoodSoundType): wood, nether wood, stems, cherry
+ * and bamboo wood, told by all their sounds (hard_crop steps like wood but is planted like a crop)
+ */
+const WOODEN_SETS = new Set(['wood', 'nether_wood', 'stem', 'cherry_wood', 'bamboo_wood'].map((n) => ['break', 'step', 'place', 'hit', 'fall'].map((k) => `block.${n}.${k}`).join('|')));
 /** what a click on a horse came to */
 export type HorseInteraction = 'consume' | 'done' | 'mount' | 'inventory' | 'pass';
 
@@ -175,9 +178,9 @@ export class Horse extends Mob {
     if (this.ridden) return null;
     for (const i of [1, 0]) {
       const st = this.equip[i]; if (!st) continue;
-      const e = this.world.itemData.get(st.id, 'equippable') as { can_be_sheared?: boolean; shearing_sound?: string } | undefined;
-      // (not what Curse of Binding holds on, but in creative)
-      if (!e?.can_be_sheared || (!creative && this.world.bound?.(st))) continue;
+      const e = this.world.itemData.get(st.id, 'equippable') as { can_be_sheared?: boolean; slot?: string; shearing_sound?: string } | undefined;
+      // (only in the slot it is made for, 26.4; not what Curse of Binding holds on, but in creative)
+      if (!e?.can_be_sheared || e.slot !== (i === 1 ? 'body' : 'saddle') || (!creative && this.world.bound?.(st))) continue;
       this.equip[i] = null;
       this.playSound(e.shearing_sound?.replace('minecraft:', ''), 1, 1);
       return st;
@@ -301,7 +304,7 @@ export class Horse extends Mob {
         this.playSound('entity.horse.gallop', vol, pitch);
         if (this.rnd.int(10) === 0) this.playSound(this.baby ? 'entity.baby_horse.breathe' : 'entity.horse.breathe', t[0] * 0.6, pitch);
       } else if (this.gallopCounter <= 5) this.playSound('entity.horse.step_wood', vol, pitch);
-    } else if (WOOD_STEPS.has(t[3])) this.playSound('entity.horse.step_wood', vol, pitch);
+    } else if (WOODEN_SETS.has(t.slice(2, 7).join('|'))) this.playSound('entity.horse.step_wood', vol, pitch);
     else this.playSound(this.baby ? 'entity.baby_horse.step' : 'entity.horse.step', vol, pitch);
   }
   hurt(type: string, amount: number, src: HurtSource | null = null): boolean {

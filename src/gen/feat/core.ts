@@ -9,7 +9,7 @@ import { NormalNoiseDef, Noise } from '../noise';
 import { f, clampedMapD } from '../num';
 import { BIOME_INFO, coldEnoughToSnow } from '../biomeinfo';
 import { Level, MIN_Y, DX, DY, DZ, DIR_ID, DIR_NAMES, AXIS_NAME, HM_NAMES, OCEAN_FLOOR, WORLD_SURFACE, MOTION_BLOCKING } from './level';
-import { Rules } from './rules';
+import { Rules, fluidId, fluidProp, propsMatch } from './rules';
 import { ShapeUpdater } from './shape';
 
 export type Pred = (x: number, y: number, z: number) => boolean;
@@ -120,14 +120,16 @@ export class Core {
       case 'matching_fluids': {
         const names: string[] = [];
         for (const n of [d.fluids].flat()) { if (n.startsWith('#')) names.push(...(this.data.fluidTags?.[nsId(n.slice(1))] ?? [])); else names.push(nsId(n)); }
-        const fl = this.info.fluid;
+        // (26.4: and the fluid state's properties, such as only sources)
+        const fl = this.info.fluid, want = d.state as Record<string, any> | undefined;
         return (x, y, z) => {
           const v = fl[L.get(x + ox, y + oy, z + oz)];
-          const name = (v & 3) === 0 ? 'minecraft:empty' : (v & 3) === 1 ? (v & 4 ? 'minecraft:water' : 'minecraft:flowing_water') : v & 4 ? 'minecraft:lava' : 'minecraft:flowing_lava';
-          return names.includes(name);
+          return names.includes(fluidId(v)) && propsMatch(want, (k) => fluidProp(v, k));
         };
       }
       case 'solid': return (x, y, z) => L.solid(L.get(x + ox, y + oy, z + oz));
+      // (26.4) BelowHeightmapPredicate: under the heightmap's surface at the position itself
+      case 'below_heightmap': { const hm = HM_NAMES[d.heightmap]; return (x, y, z) => y < L.height(hm, x, z); }
       case 'height_range': { const lo = anchorY(d.min_inclusive, this.genY), hi = anchorY(d.max_inclusive, this.genY); return (_x, y) => y >= lo && y <= hi; }
       case 'replaceable': return (x, y, z) => L.replaceable(L.get(x + ox, y + oy, z + oz));
       case 'has_sturdy_face': { const dir = DIR_ID[d.direction]; return (x, y, z) => L.sturdy(L.get(x + ox, y + oy, z + oz), dir); }
@@ -315,8 +317,9 @@ export class Core {
         const xz = d.xz_size, ys = d.y_size, edges = d.include_edges ?? true, interior = d.include_interior ?? true;
         return (r, x, y, z, out) => {
           const h = sampleInt(ys, r), w = sampleInt(xz, r), l = sampleInt(xz, r);
-          for (let a = 0; a <= w; a++) for (let b = 0; b <= h; b++) for (let c = 0; c <= l; c++) {
-            const ex = a === 0 || a === w, ey = b === 0 || b === h, ez = c === 0 || c === l;
+          // (26.4: the sizes count blocks, from 0 below each)
+          for (let a = 0; a < w; a++) for (let b = 0; b < h; b++) for (let c = 0; c < l; c++) {
+            const ex = a === 0 || a === w - 1, ey = b === 0 || b === h - 1, ez = c === 0 || c === l - 1;
             if ((edges || !ex || !ey) && (edges || !ez || !ey) && (edges || !ex || !ez) && (interior || ex || ey || ez)) out.push(x + a, y + b, z + c);
           }
         };

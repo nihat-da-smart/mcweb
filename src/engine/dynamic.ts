@@ -59,6 +59,8 @@ interface Sprite {
   leaf?: { wind: number; swirl: boolean; flow: boolean; xs: number; zs: number; period: number; rot: number; spin: number };
   /** FallingDustParticle: how fast it turns; SulfurBubbleParticle: where it rose from, where it stops, its first size, its last height */
   spinRate?: number; bubble?: number[];
+  /** FreezingParticle.landed: it has come down (and lies its last second) */
+  landed?: boolean;
   /** GeyserPlumeParticle: where it started and its top, its push, its spray sideways, its smallest and largest size, done (1) */
   plume?: number[];
   /** DustColorTransitionParticle: the colour it goes from (r, g, b) to its own over its life */
@@ -94,6 +96,8 @@ export class Effects {
     return s !== 'minimal';
   }
   private particles: Particle[] = [];
+  /** ParticleEngine.countParticles (the debug screen) */
+  countParticles(): number { return this.particles.length + this.sprites.length; }
   private sprites: Sprite[] = []; private emitters: { x: number; y: number; z: number; age: number; /** GustSeedParticle: scale, lifetime, ticks between */ gust?: number[];
     /** GeyserEruptionParticle: the blocks of water over the geyser; NoxiousGasCloudParticle */ geyser?: number; gas?: boolean }[] = [];
   /** PotentSulfurBlockEntity.canBeReachedByNoxiousGas from a surface block to a point (the game's) */
@@ -104,6 +108,8 @@ export class Effects {
   onDrip: ((x: number, y: number, z: number) => void) | null = null;
   /** a drop of pointed dripstone landed: its sound, set by the game */
   onDripstoneDrip: ((x: number, y: number, z: number, lava: boolean) => void) | null = null;
+  /** BubbleColumnUpParticle (26.4): a bubble that popped at the surface (its sound), set by the game */
+  onBubblePop: ((x: number, y: number, z: number) => void) | null = null;
   /** explosions of this tick waiting for their debris (ClientExplosionTracker) */
   private explosions: { x: number; y: number; z: number; radius: number; blocks: number }[] = [];
   private particleTex = new Map<number, number>();
@@ -128,6 +134,8 @@ export class Effects {
   }
   /** ClientLevel.addDestroyBlockEffect: a grid of fragments for every box of the block's shape */
   destroyBlock(x: number, y: number, z: number, state: number) {
+    // (ClientLevel.addDestroyBlockEffect: not of a block without terrain particles, fire or a barrier)
+    if (this.info.flags[state] & F.NO_TERRAIN_PARTICLES) return;
     const tex = this.particleSprite(state); if (tex < 0) return;
     const info = this.info, shape = info.shapes[info.outline[state]]; if (!shape || !shape.length) return;
     // tint index 0, except for grass blocks (their particle is plain dirt)
@@ -166,6 +174,7 @@ export class Effects {
   }
   /** ClientLevel.addBreakingBlockEffects: one small chip from the face of a block that is being dug */
   hitBlock(x: number, y: number, z: number, face: number, state: number) {
+    if (this.info.flags[state] & (F.NO_TERRAIN_PARTICLES | F.INVISIBLE)) return;
     const tex = this.particleSprite(state); if (tex < 0) return;
     const info = this.info, a = info.shapes[info.outline[state]]; if (!a || !a.length) return;
     // the bounds of the whole shape
@@ -275,6 +284,8 @@ export class Effects {
    * constructor scatters and rescales it), tinted for the block at (bx, by, bz)
    */
   blockDust(state: number, x: number, y: number, z: number, xa: number, ya: number, za: number, bx: number, by: number, bz: number, mode = NORMAL, kind = 'block') {
+    // (TerrainParticle.createTerrainParticle: none of air, a moving piston or a block without terrain particles)
+    if (this.info.flags[state] & (F.NO_TERRAIN_PARTICLES | F.AIR) || this.blocks.name(state) === 'moving_piston') return;
     const tex = this.particleSprite(state); if (tex < 0 || !this.admit(kind, x, y, z, mode)) return;
     let r = 0.6, g = 0.6, b = 0.6;
     if (this.blocks.name(state) !== 'grass_block') { const col = this.tints.color(state, 0, bx, by, bz, this.biomeAt); if (col >= 0) { r *= ((col >> 16) & 255) / 255; g *= ((col >> 8) & 255) / 255; b *= (col & 255) / 255; } }
@@ -282,6 +293,7 @@ export class Effects {
   }
   /** TerrainParticle.CrumblingProvider (block_crumble): a still bit of a block that falls for one to ten ticks */
   crumble(x: number, y: number, z: number, state: number, mode = NORMAL) {
+    if (this.info.flags[state] & (F.NO_TERRAIN_PARTICLES | F.AIR) || this.blocks.name(state) === 'moving_piston') return;
     const tex = this.particleSprite(state); if (tex < 0 || !this.admit('block_crumble', x, y, z, mode)) return;
     let r = 0.6, g = 0.6, b = 0.6;
     if (this.blocks.name(state) !== 'grass_block') { const col = this.tints.color(state, 0, Math.floor(x), Math.floor(y), Math.floor(z), this.biomeAt); if (col >= 0) { r *= ((col >> 16) & 255) / 255; g *= ((col >> 8) & 255) / 255; b *= (col & 255) / 255; } }
@@ -295,6 +307,9 @@ export class Effects {
   spawn(kind: string, x: number, y: number, z: number, xa = 0, ya = 0, za = 0, rgb?: number[], power = 1, mode = NORMAL) {
     if (!this.admit(kind, x, y, z, mode)) return;
     if (kind === 'explosion_emitter') { this.emitters.push({ x, y, z, age: 0 }); return; }
+    // BreakingItemParticle.SlimeProvider and CobwebProvider: a crumb of a slime ball or of a cobweb, at the speed of a plain
+    // particle (oozing and weaving)
+    if (kind === 'item_slime' || kind === 'item_cobweb') { this.item(kind === 'item_slime' ? 'slime_ball' : 'cobweb', x, y, z, 0, 0, 0, 1, FORCE); return; }
     // GeyserEruptionParticle (the water over the geyser comes as the power) and NoxiousGasCloudParticle: unseen, for a second
     if (kind === 'geyser') { this.emitters.push({ x, y, z, age: 0, geyser: power }); return; }
     if (kind === 'noxious_gas_cloud') { this.emitters.push({ x, y, z, age: 0, gas: true }); return; }
@@ -380,6 +395,16 @@ export class Effects {
         p.vx *= 0.8; p.vy *= 0.8; p.vz *= 0.8; p.life = 200 + Math.floor(R() * 101); p.a = 0; p.lit = 5;
         break;
       }
+      // FreezingParticle (26.4): a flake of a random sprite that drifts down slowly, turning less and less, and lies a second
+      // where it lands
+      case 'freezing': {
+        const f = Math.fround;
+        p.vx = f(f(f(R()) * 2 - 1) * 0.01); p.vy = f(f(f(f(R()) * 2 - 1) * 0.01) * 0.25); p.vz = f(f(f(R()) * 2 - 1) * 0.01);
+        p.size = f(f(p.size) * 0.80999994); p.tex = frames[Math.floor(R() * frames.length)];
+        const base = Math.trunc(32.0 / (R() * 0.8 + 0.2)); p.life = Math.trunc(Math.max(f(base * 0.9), 10));
+        p.spinRate = f((f(R()) - 0.5) * 0.1); p.roll = f(p.spinRate * 5); p.rollO = 0; p.landed = false;
+        break;
+      }
       // FallingDustParticle: dust of the block (its dust colour) that sinks slowly, turning, popping up within its first 32nd
       case 'falling_dust': {
         p.size *= 0.67499995; p.life = Math.max(Math.trunc(Math.trunc(32.0 / (R() * 0.8 + 0.2)) * 0.9), 1); p.grow = 1;
@@ -390,10 +415,11 @@ export class Effects {
       }
       // BubbleColumnUpParticle: rises in a bubble column, gone out of water; WaterCurrentDownParticle: spirals down in a
       // whirlpool column for one and a half to four and a half seconds
+      // (26.4: BubbleColumnUpParticleOptions.popChance, given as the power: the chance it pops where it leaves the water)
       case 'bubble_column_up': {
         p.gravity = -0.125; p.friction = 0.85; p.bw = 0.01; p.bh = 0.02; p.size *= R() * 0.6 + 0.2;
         p.vx = xa * 0.2 + (R() * 2 - 1) * 0.02; p.vy = ya * 0.2 + (R() * 2 - 1) * 0.02; p.vz = za * 0.2 + (R() * 2 - 1) * 0.02;
-        p.life = Math.trunc(40.0 / (R() * 0.8 + 0.2));
+        p.life = Math.trunc(40.0 / (R() * 0.8 + 0.2)); p.spinRate = power;
         break;
       }
       // BubblePopParticle: four ticks of a popping bubble at the speed given, falling 0.008 a tick, without friction
@@ -401,9 +427,10 @@ export class Effects {
         p.vx = xa; p.vy = ya; p.vz = za; p.life = 4; p.gravity = 0.2; p.friction = 1; byAge();
         break;
       }
+      // (26.4: WaterCurrentDownParticleOptions.radius, given as the power, how wide it spirals: half a block from a whirlpool)
       case 'current_down': {
         p.life = Math.floor(R() * 60) + 30; p.physics = false; p.vx = 0; p.vy = -0.05; p.vz = 0; p.bw = 0.01; p.bh = 0.02; p.size *= R() * 0.6 + 0.2;
-        p.spinRate = 0;
+        p.spinRate = 0; p.sx = power;
         break;
       }
       // SuspendedParticle.UnderwaterProvider: a bluish speck that hangs in the water
@@ -561,7 +588,7 @@ export class Effects {
         p.r = 0x45 / 255; p.g = 0xae / 255; p.b = 0xfe / 255; p.tex = frames[Math.floor(R() * frames.length)];
         break;
       }
-      case 'entity_effect': case 'effect': case 'instant_effect': case 'witch': case 'trial_omen': case 'raid_omen': { // SpellParticle: drifts up and fades through its pictures
+      case 'entity_effect': case 'effect': case 'instant_effect': case 'witch': case 'trial_omen': case 'raid_omen': case 'infested': { // SpellParticle: drifts up and fades through its pictures
         scatter(0.5 - R(), ya, 0.5 - R()); p.vy *= 0.2;
         if (xa === 0 && za === 0) { p.vx *= 0.1; p.vz *= 0.1; }
         p.friction = 0.96; p.gravity = -0.1; p.speedUp = true; p.size *= 0.75; p.life = Math.trunc(8.0 / (R() * 0.8 + 0.2)); p.physics = false;
@@ -730,6 +757,17 @@ export class Effects {
       if (p.onGround || (p.age > 1 && (p.vx === 0 || p.vz === 0))) return false;
       return true;
     }
+    // FreezingParticle.tick: it turns ever more slowly; once on the ground it stays a second more
+    if (p.kind === 'freezing') {
+      p.rollO = p.roll; p.roll = Math.fround((p.roll ?? 0) + Math.fround(Math.fround(Math.PI * (p.spinRate ?? 0)) * 2) * Math.fround(Math.exp(Math.fround(p.age / -8))));
+      if (p.onGround && !p.landed) { p.life = p.age + 20; p.landed = true; }
+      const m = this.collide(p, p.vx, p.vy, p.vz, p.bw, p.bh);
+      p.x += m[0]; p.y += m[1]; p.z += m[2];
+      p.onGround = m[1] !== p.vy && p.vy < 0;
+      if (m[0] !== p.vx) p.vx = 0; if (m[2] !== p.vz) p.vz = 0;
+      p.vy = Math.max(Math.fround(p.vy - 0.003), -0.14);
+      return true;
+    }
     // FallingDustParticle.tick: it turns (not once it lies on the ground), sinks a little faster each tick to a limit
     if (p.kind === 'falling_dust') {
       p.tex = p.frames[Math.trunc((p.age * (p.frames.length - 1)) / p.life)] ?? p.frames[p.frames.length - 1];
@@ -745,7 +783,7 @@ export class Effects {
     // WaterCurrentDownParticle.tick: round and round as it sinks, gone out of the water
     if (p.kind === 'current_down') {
       const a = p.spinRate ?? 0;
-      p.vx = (p.vx + 0.6 * Math.cos(a)) * 0.07; p.vz = (p.vz + 0.6 * Math.sin(a)) * 0.07;
+      const r = p.sx ?? 0.5; p.vx = (p.vx + r * Math.cos(a)) * 0.07; p.vz = (p.vz + r * Math.sin(a)) * 0.07;
       p.x += p.vx; p.y += p.vy; p.z += p.vz;
       if ((this.info.fluid[this.level.getState(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z))] & 3) !== 1) return false;
       p.spinRate = Math.fround(a + 0.08);
@@ -832,7 +870,11 @@ export class Effects {
     }
     // PortalParticle.tick: a curve from where it was put towards (and past) the start point
     if (k === 'portal' && p.sx !== undefined) { const t = p.age / p.life, a = -t + t * t * 2, b = 1 - a; p.x = p.sx + p.vx * b; p.y = p.sy! + p.vy * b + (1 - t); p.z = p.sz! + p.vz * b; }
-    if ((k === 'bubble' || k === 'bubble_column_up') && (this.info.fluid[this.level.getState(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z))] & 3) !== 1) return false;
+    if ((k === 'bubble' || k === 'bubble_column_up') && (this.info.fluid[this.level.getState(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z))] & 3) !== 1) {
+      // BubbleColumnUpParticle.tick (26.4): now and then it pops where it comes out
+      if (k === 'bubble_column_up' && Math.fround(Math.random()) < (p.spinRate ?? 0)) { this.spawn('bubble_pop', p.x, p.y, p.z, 0, 0, 0, undefined, 1, ALWAYS_SHOW); this.onBubblePop?.(p.x, p.y, p.z); }
+      return false;
+    }
     // FireflyParticle.tick: gone in anything but air; it fades in and out, and now and then (and on its first tick) sets off
     // another way
     if (k === 'firefly') {
@@ -897,7 +939,7 @@ export class Effects {
     if (k === 'fishing') { const lv = 59 - (p.life - p.age); p.tex = p.frames[Math.trunc(((lv % 4) * (p.frames.length - 1)) / 4)] ?? p.tex; }
     // SnowflakeParticle.tick: slower every tick, down more than across
     if (k === 'snowflake') { p.vx *= 0.95; p.vy *= 0.9; p.vz *= 0.95; }
-    if (k === 'bubble_pop' || k === 'geyser_base' || k === 'geyser_poof' || k === 'snowflake' || k === 'poof' || k === 'spit' || k === 'smoke' || k === 'large_smoke' || k === 'white_smoke' || k === 'ash' || k === 'white_ash' || k === 'cloud' || k === 'explosion' || k === 'gust' || k === 'small_gust' || k === 'dust' || k === 'sweep_attack' || k === 'entity_effect' || k === 'effect' || k === 'instant_effect' || k === 'witch' || k === 'trial_omen' || k === 'raid_omen' || k === 'trial_spawner_detection' || k === 'trial_spawner_detection_ominous' || k === 'squid_ink' || k === 'glow_squid_ink' || k === 'glow' || k === 'dragon_breath' || k === 'sculk_charge' || k === 'sculk_charge_pop' || k === 'soul' || k === 'sculk_soul' || k === 'dust_color_transition' || k === 'sonic_boom') p.tex = p.frames[Math.trunc((p.age * (p.frames.length - 1)) / p.life)] ?? p.frames[p.frames.length - 1];
+    if (k === 'bubble_pop' || k === 'geyser_base' || k === 'geyser_poof' || k === 'snowflake' || k === 'poof' || k === 'spit' || k === 'smoke' || k === 'large_smoke' || k === 'white_smoke' || k === 'ash' || k === 'white_ash' || k === 'cloud' || k === 'explosion' || k === 'gust' || k === 'small_gust' || k === 'dust' || k === 'sweep_attack' || k === 'entity_effect' || k === 'effect' || k === 'instant_effect' || k === 'witch' || k === 'trial_omen' || k === 'raid_omen' || k === 'infested' || k === 'trial_spawner_detection' || k === 'trial_spawner_detection_ominous' || k === 'squid_ink' || k === 'glow_squid_ink' || k === 'glow' || k === 'dragon_breath' || k === 'sculk_charge' || k === 'sculk_charge_pop' || k === 'soul' || k === 'sculk_soul' || k === 'dust_color_transition' || k === 'sonic_boom') p.tex = p.frames[Math.trunc((p.age * (p.frames.length - 1)) / p.life)] ?? p.frames[p.frames.length - 1];
     else if (k === 'crit' || k === 'enchanted_hit' || k === 'damage_indicator') { p.g *= 0.96; p.b *= 0.9; }
     else if (k === 'lava' && Math.random() > p.age / p.life) this.spawn('smoke', p.x, p.y, p.z, p.vx, p.vy, p.vz);
     return true;

@@ -200,8 +200,9 @@ export class Goat extends BrainMob {
       // the knockback: the speed of the run (and its speed and slowness), halved by a shield, times the strength of the goat
       const boost = 0.25 * ((this.effects.amp('speed') + 1) - (this.effects.amp('slowness') + 1));
       const speed = Math.min(Math.max(f(this.speed * 1.65), 0.2), 3) + boost;
-      const blocked = hit.isPlayer ? (this.world.playerBlocks?.('mob', dmg, src) ?? 0) : 0;
-      const power = (blocked > 0 ? 0.5 : 1) * speed * (this.baby ? 1 : 2.5);
+      // (26.4: a block of any kind halves it, BlocksAttacks.resolveBlockedDamage being present)
+      const blocked = hit.isPlayer ? (this.world.playerBlocks?.('mob', dmg, src) ?? null) : null;
+      const power = (blocked !== null ? 0.5 : 1) * speed * (this.baby ? 1 : 2.5);
       if (hit.isPlayer) this.world.knockPlayer?.(power, R.dx, R.dz); else (hit as Mob).knockback(power, R.dx, R.dz);
       this.finishRam();
       this.playSound(this.screaming ? 'entity.goat.screaming.ram_impact' : 'entity.goat.ram_impact', 1, 1);

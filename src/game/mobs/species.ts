@@ -62,7 +62,7 @@ class SkeletonMeleeGoal extends MeleeAttackGoal {
 
 /** EatBlockGoal: sheep graze, which regrows their wool and turns the grass block to dirt */
 class EatBlockGoal extends Goal {
-  constructor(private mob: Mob, private eat: (x: number, y: number, z: number, grassBlock: boolean) => void) { super(); this.flags = MOVE | LOOK | JUMP; }
+  constructor(private mob: Mob, private eat: (x: number, y: number, z: number, grassBlock: boolean, silent?: boolean) => void) { super(); this.flags = MOVE | LOOK | JUMP; }
   private edible(x: number, y: number, z: number): boolean { const w = this.mob.world, n = w.blocks.name(w.getState(x, y, z)); return n === 'short_grass' || n === 'fern'; }
   canUse() {
     const m = this.mob, w = m.world;
@@ -79,7 +79,7 @@ class EatBlockGoal extends Goal {
     if (m.data.eat !== this.delay(4)) return;
     const x = Math.floor(m.x), y = Math.floor(m.y), z = Math.floor(m.z);
     if (this.edible(x, y, z)) this.eat(x, y, z, false);
-    else if (w.blocks.name(w.getState(x, y - 1, z)) === 'grass_block') this.eat(x, y - 1, z, true);
+    else if (w.blocks.name(w.getState(x, y - 1, z)) === 'grass_block') this.eat(x, y - 1, z, true, !!m.data.silent);
     else return;
     // Mob.ate: GameEvent.EAT; Sheep.ate: the wool is back, lambs grow a minute older
     m.gameEvent('eat');
@@ -101,7 +101,7 @@ export interface SpeciesHooks {
   slime: SlimeHooks;
   silverfish: SilverfishHooks;
   /** a sheep ate the block at a position (the plant itself, or the grass block below it) */
-  eatBlock(x: number, y: number, z: number, grassBlock: boolean): void;
+  eatBlock(x: number, y: number, z: number, grassBlock: boolean, silent?: boolean): void;
   /** the Nether's mobs: their fireballs */
   nether: NetherHooks;
   /** piglins and hoglins: crossbow bolts, and where they turn into zombies */
@@ -253,7 +253,7 @@ function baseSpecies(h: SpeciesHooks): Record<string, MobDef> {
         // Zombie.addBehaviourGoals: a spear is charged with (SpearUseGoal), anything else swung
         m.goals.add(2, new SpearUseGoal(m, 1.0, 1.0, 10, 2)); m.goals.add(3, new ZombieAttackGoal(m, 1.0, false)); m.goals.add(6, new MoveThroughVillageGoal(m, 1.0, 4, () => !!m.data.breakDoors)); m.goals.add(7, new WaterAvoidingRandomStrollGoal(m, 1.0));
         // the other zombies around join a fight (for a plain zombie the husks, drowned and zombie villagers too: of its class)
-        m.targets.add(1, new HurtByTargetGoal(m, true, undefined, m.def.type === 'zombie' ? (o) => o.def.type === 'zombie' || o.def.type === 'husk' || o.def.type === 'drowned' || o.def.type === 'zombie_villager' : undefined)); m.targets.add(2, new PlayerTargetGoal(m));
+        m.targets.add(1, new HurtByTargetGoal(m, true, undefined, m.def.type === 'zombie' ? (o) => o.def.type === 'zombie' || o.def.type === 'husk' || o.def.type === 'drowned' || o.def.type === 'zombie_villager' || o.def.type === 'frostbite' : undefined)); m.targets.add(2, new PlayerTargetGoal(m));
         // villagers (sensed through walls) and iron golems
         m.targets.add(3, new NearestMobTargetGoal(m, (o) => o.def.type === 'villager' || o.def.type === 'wandering_trader', false));
         m.targets.add(3, new NearestMobTargetGoal(m, (o) => o.def.type === 'iron_golem', true));
@@ -310,7 +310,7 @@ function baseSpecies(h: SpeciesHooks): Record<string, MobDef> {
       },
     },
     spider: {
-      type: 'spider', immuneTo: ['poison'], shadow: 0.8, width: 1.4, height: 0.9, eye: 0.65, babyWidth: 1.4, babyHeight: 0.9, babyEye: 0.65, maxHealth: 16, speed: 0.3, monster: true, attackDamage: 2, climbs: true, xp: 5, ambientInterval: 80,
+      type: 'spider', shadow: 0.8, width: 1.4, height: 0.9, eye: 0.65, babyWidth: 1.4, babyHeight: 0.9, babyEye: 0.65, maxHealth: 16, speed: 0.3, monster: true, attackDamage: 2, climbs: true, xp: 5, ambientInterval: 80,
       sounds: sounds('spider'), food: '', seat: 0.765,
       // Spider.finalizeSpawn: one in a hundred comes with a skeleton on its back
       equip: (m) => {

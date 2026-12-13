@@ -4,7 +4,7 @@ import * as num from './num';
 
 const DIMS = 7;
 abstract class Node { lo = new Float64Array(DIMS); hi = new Float64Array(DIMS); abstract search(t: Float64Array, cand: Leaf | null): Leaf;
-  distance(t: Float64Array): number { let d = 0; for (let i = 0; i < DIMS; i++) { const v = t[i], above = v - this.hi[i], below = this.lo[i] - v; const x = above > 0 ? above : below > 0 ? below : 0; d += x * x; } return d; } }
+  distance(t: Float64Array): number { let d = 0; for (let i = 0; i < DIMS; i++) { const v = t[i], above = v - this.hi[i] + 1, below = this.lo[i] - v; /* Climate.Parameter.distance: the max is exclusive since 26.4 */ const x = above > 0 ? above : below > 0 ? below : 0; d += x * x; } return d; } }
 class Leaf extends Node { constructor(lo: number[], hi: number[], public value: number) { super(); this.lo.set(lo); this.hi.set(hi); } search() { return this; } }
 class SubTree extends Node {
   children: Node[];
@@ -80,7 +80,11 @@ export class BiomeSource {
 const ZC = 4096;
 export class BiomeZoom {
   private sh: number; private sl: number;
-  constructor(zoomSeed: bigint) { this.sh = num.bigHi(zoomSeed); this.sl = num.bigLo(zoomSeed); }
+  /**
+   * `xyz`: the fiddled distance summed x, y, z (CachedChunkBiomeResolver, which gives the biomes a chunk stores since 26.4)
+   * rather than z, y, x (BiomeManager, for places without a chunk)
+   */
+  constructor(zoomSeed: bigint, private xyz = false) { this.sh = num.bigHi(zoomSeed); this.sl = num.bigLo(zoomSeed); }
   qx = 0; qy = 0; qz = 0;
   // the three offsets of a quart cell depend on nothing but the cell, and neighbouring positions ask for the same eight
   // cells over and over: the last ones are remembered (a miss costs 32 64-bit multiplications)
@@ -115,6 +119,6 @@ export class BiomeZoom {
       ck[k] = xr; ck[k + 1] = yr; ck[k + 2] = zr;
     }
     const a = dz + cv[k + 2], b = dy + cv[k + 1], c = dx + cv[k];
-    return a * a + b * b + c * c;
+    return this.xyz ? c * c + b * b + a * a : a * a + b * b + c * c;
   }
 }

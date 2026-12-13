@@ -93,7 +93,9 @@ export function parseSource(g: Game, perm: number): ParseSource {
   const blockNames = g.blocks.names.map(ns), blockTags = Object.keys(g.worldgen.blockTags ?? {}).map(ns);
   const mobs = g.mobs.types();
   const entityTypes = registries['minecraft:entity_type'] ?? ['player', 'item', ...mobs].map(ns);
-  const summonable = [...mobs, 'lightning_bolt', 'end_crystal', ...BOAT_ITEMS, ...DISPLAY_TYPES, 'cushion', ...OTHER_SUMMONABLE].map((id) => ({ id: ns(id), name: tr('entity.minecraft.' + id) }));
+  // (SuggestSummonableEntities: every entity type but those that cannot be summoned, EntityType.Builder.noSummon)
+  const summonable = (registries['minecraft:entity_type'] ?? [...mobs, 'lightning_bolt', 'end_crystal', ...BOAT_ITEMS, ...DISPLAY_TYPES, 'cushion', ...OTHER_SUMMONABLE].map(ns))
+    .filter((id) => id !== 'minecraft:player' && id !== 'minecraft:fishing_bobber').map((id) => ({ id: ns(id), name: tr('entity.minecraft.' + short(id)) }));
   const regs: Record<string, () => string[]> = {
     'minecraft:entity_type': () => entityTypes,
     'minecraft:mob_effect': () => Object.keys(EFFECTS).map(ns),
@@ -133,6 +135,8 @@ export function parseSource(g: Game, perm: number): ParseSource {
     'minecraft:worldgen/biome': () => Object.keys(g.worldgen.biomeTags ?? {}).map(ns),
     'minecraft:entity_type': () => Object.keys(g.survival.gameData.entityTags ?? {}).map(ns),
     'minecraft:point_of_interest_type': () => Object.keys(POI_TAGS).map(ns),
+    // (26.4: /effect takes a tag of effects; the game has none, a pack's)
+    'minecraft:mob_effect': () => Object.keys((g.survival.gameData as { mobEffectTags?: Record<string, string[]> }).mobEffectTags ?? {}).map(ns),
   };
   const cache = new Map<string, string[]>();
   const hitText = (abs: boolean): [string, string, string] | null => {
@@ -152,7 +156,7 @@ export function parseSource(g: Game, perm: number): ParseSource {
     relevant: () => hitText(false), absolute: () => hitText(true),
     timeMarkers: ['day', 'midnight', 'night', 'noon'].map(ns),
     storageIds: () => g.commandStorage.keys(),
-    bossbarIds: () => g.customBars.ids(), stopwatchIds: () => [...g.stopwatches.map.keys()], postEffectIds: () => g.renderer?.post?.ids() ?? [], functionIds: () => [...(g.functionLib?.functions.keys() ?? [])], functionTags: () => [...(g.functionLib?.tags.keys() ?? [])],
+    bossbarIds: () => g.customBars.ids(), stopwatchIds: () => [...g.stopwatches.map.keys()], postEffectIds: () => g.renderer?.post?.ids() ?? [], availableSounds: () => g.sounds.availableSounds(), functionIds: () => [...(g.functionLib?.functions.keys() ?? [])], functionTags: () => [...(g.functionLib?.tags.keys() ?? [])],
     scheduleIds: () => [...new Set(g.schedule.events.map((e) => e.name))], packsEnabled: () => g.datapacks.enabled, packsAvailable: () => g.datapacks.ids().filter((p) => !g.datapacks.enabled.includes(p) && !g.datapacks.missingFlags(p).length),
     timelines: Object.keys(g.worldgen.timelines ?? { day: 1 }).map(ns),
     criteria: (id) => Object.keys(g.advancements.nodes.get(short(id))?.criteria ?? {}),

@@ -8,8 +8,8 @@ import { LegacyRandom } from '../gen/random';
 import { EFFECTS } from '../game/effects';
 import { chargeLook } from '../engine/hand';
 import { TabList } from './tablist';
+import { draw3dCrosshair } from './debugscreen';
 
-const FACING = ['south (Towards positive Z)', 'west (Towards negative X)', 'north (Towards negative Z)', 'east (Towards positive X)'];
 /** Rarity.color: the colour of an item's name */
 const RARITY: Record<string, number> = { common: 0xffffff, uncommon: 0xffff55, rare: 0x55ffff, epic: 0xff55ff };
 export class Hud {
@@ -82,13 +82,10 @@ export class Hud {
   }
   /** Hud.extractPlayerHealth with its armour, food and air rows */
   private bars(g: Gfx) {
-    const game = this.game, sv = game.survival, tick = game.gameTime, w = g.width, h = g.height;
-    const xLeft = Math.floor(w / 2) - 91, xRight = Math.floor(w / 2) + 91, yBase = h - 39, now = performance.now();
+    // (Hud.tickCount: the interface's own ticks; the hearts' blinking and jiggling go by it)
+    const game = this.game, sv = game.survival, tick = this.tickCount, w = g.width, h = g.height;
+    const xLeft = Math.floor(w / 2) - 91, xRight = Math.floor(w / 2) + 91, yBase = h - 39;
     const health = Math.ceil(sv.health), blink = this.healthBlinkTime > tick && Math.floor((this.healthBlinkTime - tick) / 3) % 2 === 1;
-    if (health < this.lastHealth && sv.hurtCooldown > 0) { this.lastHealthTime = now; this.healthBlinkTime = tick + 20; }
-    else if (health > this.lastHealth && sv.hurtCooldown > 0) { this.lastHealthTime = now; this.healthBlinkTime = tick + 10; }
-    if (now - this.lastHealthTime > 1000) { this.displayHealth = health; this.lastHealthTime = now; }
-    this.lastHealth = health;
     const old = this.displayHealth, r = this.random; r.setSeed(BigInt(tick * 312871));
     // Gui.renderPlayerHealth: more hearts than ten go on rows above, closer together the more rows there are
     const maxHealth = sv.maxHealth, absorption = Math.ceil(sv.absorption), most = Math.max(maxHealth, Math.max(old, health));
@@ -245,6 +242,8 @@ export class Hud {
   }
   /** the crosshair is a separate element so it can invert the colours behind it, like the game's blend mode */
   private crosshair(g: Gfx) {
+    // Hud.extractCrosshair: the 3D crosshair of the debug screen takes the place of the crosshair and its attack indicator
+    if (this.game.debugOverlay.list.isCurrentlyEnabled('3d_crosshair')) return;
     this.attackIndicator(g);
     if (this.crossScale === g.scale) return; this.crossScale = g.scale;
     const el = document.getElementById('cross'), r = g.a.sprites['hud/crosshair']; if (!el || !r) return;
@@ -315,6 +314,21 @@ export class Hud {
     const text = this.game.uiAssets.tr('menu.savingLevel'), w = g.a.textWidth(text), x = g.width - w - 5, y = g.height - 9 - 5;
     if (!o.backgroundForChatOnly) { const bg = Math.floor(o.textBackgroundOpacity * 255); if (bg > 0) g.fill(x - 2, y - 2, w + 4, 13, ((Math.floor((bg * alpha) / 255) << 24) >>> 0)); }
     g.text(text, x, y, 0xffffff, true, alpha / 255);
+  }
+  /** Hud.tickCount: its ticks while the game runs */
+  private tickCount = 0;
+  /**
+   * Hud.tick (unpaused): the count goes on, then Hud.tickPlayerHealth (26.4: once a tick rather than as the hearts are drawn):
+   * health lost while hurt makes the hearts blink for a second, health gained for half of one, and the health shown catches
+   * up once a second has gone by without a change
+   */
+  tickPlayerHealth() {
+    this.tickCount++;
+    const sv = this.game.survival, health = Math.ceil(sv.health), now = performance.now();
+    if (health < this.lastHealth && sv.hurtCooldown > 0) { this.lastHealthTime = now; this.healthBlinkTime = this.tickCount + 20; }
+    else if (health > this.lastHealth && sv.hurtCooldown > 0) { this.lastHealthTime = now; this.healthBlinkTime = this.tickCount + 10; }
+    if (now - this.lastHealthTime > 1000) { this.displayHealth = health; this.lastHealthTime = now; }
+    this.lastHealth = health;
   }
   tickVignette() {
     const game = this.game, p = game.player; if (!p || !game.world) return;
@@ -405,6 +419,8 @@ export class Hud {
   }
   private renderGame(g: Gfx, _partial: number) {
     const game = this.game, w = g.width, h = g.height, sv = game.survival, hidden = game.options.hideGui, cx = Math.floor(w / 2);
+    // GameRenderer: the 3D crosshair is drawn with the world, in first person with the interface shown
+    if (!hidden && game.options.cameraType === 0 && game.debugOverlay.list.isCurrentlyEnabled('3d_crosshair')) draw3dCrosshair(g, game);
     this.cameraOverlays(g);
     // Hud.extractPortalOverlay: the portal's own picture over the view while its swirl lasts, faint at first
     const pe = game.portals.oEffect + (game.portals.effect - game.portals.oEffect) * _partial;
@@ -534,53 +550,6 @@ export class Hud {
       g.formatted(e.name, left, y, 0xffffff, false);
       g.formatted(e.score, right - e.w, y, 0xffffff, false);
     });
-  }
-  private lines(g: Gfx, list: string[], right: boolean) {
-    list.forEach((s, i) => {
-      if (!s) return;
-      const tw = g.a.textWidth(s), x = right ? g.width - 2 - tw : 2, y = 2 + i * 9;
-      g.fill(x - 1, y - 1, tw + 2, 9, 0x90505050); g.text(s, x, y, 0xe0e0e0, false);
-    });
-  }
-  debug(g: Gfx) {
-    const game = this.game, p = game.player, w = game.world, r = game.renderer;
-    const bx = Math.floor(p.x), by = Math.floor(p.y), bz = Math.floor(p.z), l = w.getLight(bx, by, bz);
-    const yaw = ((((p.yaw + 180) % 360) + 360) % 360) - 180;
-    const biome = w.biomeNames[w.biomeQuart(bx >> 2, by >> 2, bz >> 2)] ?? '?';
-    const day = Math.floor(game.dayTime / 24000);
-    const left = [
-      'Minecraft 26.3 (web port)',
-      `${game.fps} fps T: inf`,
-      `C: ${r.drawn}/${w.countMeshed()} D: ${game.options.renderDistance}, T: ${Math.round(r.tris / 1000)}k`,
-      `Chunks[S] W: ${w.chunks.size} gen ${w.stats.gen}, deco ${w.stats.deco}, mesh ${w.stats.mesh}, err ${w.stats.errors}`,
-      'minecraft:overworld',
-      '',
-      `XYZ: ${p.x.toFixed(3)} / ${p.y.toFixed(5)} / ${p.z.toFixed(3)}`,
-      `Block: ${bx} ${by} ${bz} [${bx & 15} ${by & 15} ${bz & 15}]`,
-      `Chunk: ${bx >> 4} ${by >> 4} ${bz >> 4}`,
-      `Facing: ${FACING[Math.floor(p.yaw / 90 + 0.5) & 3]} (${yaw.toFixed(1)} / ${p.pitch.toFixed(1)})`,
-      l < 0 ? 'Client Light: ?' : `Client Light: ${Math.max(l >> 4, l & 15)} (${l >> 4} sky, ${l & 15} block)`,
-      `Biome: ${biome}`,
-      // DifficultyInstance: the effective difficulty here and the special multiplier
-      (() => { const e = game.mobs.world.difficulty(p.x, p.z); return `Local Difficulty: ${e.toFixed(2)} // ${(e < 2 ? 0 : e > 4 ? 1 : (e - 2) / 2).toFixed(2)} (Day ${day})`; })(),
-      `Day: ${day}, time ${game.dayTime % 24000}`,
-      `Seed: ${game.save_?.seed ?? ''}`,
-    ];
-    const right: string[] = [`Display: ${g.ctx.canvas.width}x${g.ctx.canvas.height}`, `Workers: ${w.nWorkers}`, ''];
-    // DebugScreenEntry.isAllowed: with reduced debug info only the version, the performance and the section-relative
-    // position stay (nothing of where the player is or looks)
-    // Minecraft.showOnlyReducedInfo: the option, or the game rule reduced_debug_info
-    if (game.options.reducedDebugInfo || game.rules.reducedDebugInfo) {
-      this.lines(g, [...left.slice(0, 4), `Section-relative: ${String(bx & 15).padStart(2, '0')} ${String(by & 15).padStart(2, '0')} ${String(bz & 15).padStart(2, '0')}`], false);
-      this.lines(g, right, true);
-      return;
-    }
-    if (game.hit) {
-      const h = game.hit, name = game.blocks.name(h.state);
-      right.push(`Targeted Block: ${h.x}, ${h.y}, ${h.z}`, 'minecraft:' + name);
-      for (const [k, v] of Object.entries(game.blocks.propsOf(h.state))) right.push(`${k}: ${v}`);
-    }
-    this.lines(g, left, false); this.lines(g, right, true);
   }
 }
 /** Mth.hsvToRgb as 0xRRGGBB */

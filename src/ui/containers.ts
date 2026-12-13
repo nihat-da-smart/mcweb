@@ -238,7 +238,7 @@ export abstract class ContainerScreen extends Screen {
     }
     // extractTooltip: with something on the cursor only a tooltip that asks for it is shown (a bundle's)
     const hs = hovered?.get();
-    if (hs && (!carried || this.game.survival.bundles.is(hs.id))) g.tooltip(this.itemTooltip(hs, hovered), mx, my, this.tooltipImage(g, hs), true, tooltipStyle(hs));
+    if (hs && (!carried || this.game.survival.bundles.is(hs.id))) g.itemTooltip(this.itemTooltip(hs, hovered), mx, my, this.tooltipImage(g, hs), tooltipStyle(hs), !hs.noSplit);
     this.renderOver(g, mx, my, now);
   }
   /** extractSlots after the items: what a screen draws over its slots (the ghost of a recipe) */
@@ -249,11 +249,10 @@ export abstract class ContainerScreen extends Screen {
   protected creativeTooltip(_slot: Slot | null): boolean { return false; }
   /** Screen.getTooltipFromItem: the name in the colour of its rarity; with F3 + H also the durability and the item's id */
   protected itemTooltip(st: ItemStack, _slot: Slot | null = null): string[] {
-    const g = this.game, E = g.survival.ench, enchanted = !!(st.ench && Object.keys(st.ench).length);
-    // ItemStack.getRarity: enchantments raise common and uncommon items to rare, rare ones to epic; a custom name is in italics
-    let rarity = st.rarity ?? g.itemData.get(st.id, 'rarity') ?? 'common';
-    if (enchanted) rarity = rarity === 'common' || rarity === 'uncommon' ? 'rare' : rarity === 'rare' ? 'epic' : rarity;
-    const lines = [(RARITY[rarity] ?? '') + (st.name !== undefined ? '\u00a7o' + st.name : g.stackName(st))];
+    // (ItemStack.getTooltipLines: none for a stack that hides its tooltip, but in the creative inventory's tabs)
+    if (st.hideTooltip && !this.creativeTooltip(_slot)) return [];
+    const g = this.game, E = g.survival.ench;
+    const lines = [this.styledName(st)];
     // HangingEntityItem.appendHoverText: a painting's title, painter and size (one with no picture of its own: a random one, said
     // in the creative inventory's own slots)
     if (st.id === 'painting') {
@@ -309,9 +308,21 @@ export abstract class ContainerScreen extends Screen {
     }
     return lines;
   }
-  protected tooltip(g: Gfx, lines: string | string[], mx: number, my: number, style: string | null = null) { g.tooltip(typeof lines === 'string' ? [lines] : lines, mx, my, null, true, style); }
+  /** a tooltip of text, or (`item`) of an item as GuiGraphicsExtractor.setTooltipForNextFrame of a stack gives it: the first line a little apart */
+  protected tooltip(g: Gfx, lines: string | string[], mx: number, my: number, style: string | null = null, item = false) { g.tooltip(typeof lines === 'string' ? [lines] : lines, mx, my, null, item, style); }
   /** Item.getTooltipImage: the picture in an item's tooltip (what a bundle holds) */
-  protected tooltipImage(g: Gfx, st: ItemStack): TooltipImage | null { return this.game.survival.bundles.is(st.id) ? bundleTooltip(this.game, g, st, (s) => this.itemTooltip(s)[0]) : null; }
+  /**
+   * ItemStack.getStyledHoverName: the name in the colour of the stack's rarity (ItemStack.getRarity: enchantments raise
+   * common and uncommon items to rare, rare ones to epic), a custom name in italics
+   */
+  protected styledName(st: ItemStack): string {
+    const g = this.game, enchanted = !!(st.ench && Object.keys(st.ench).length);
+    let rarity = st.rarity ?? g.itemData.get(st.id, 'rarity') ?? 'common';
+    if (enchanted) rarity = rarity === 'common' || rarity === 'uncommon' ? 'rare' : rarity === 'rare' ? 'epic' : rarity;
+    return (RARITY[rarity] ?? '') + (st.name !== undefined ? '\u00a7o' + st.name : g.stackName(st));
+  }
+  /** Item.getTooltipImage: a bundle's contents, unless its tooltip leaves them out (TooltipDisplay.shows) */
+  protected tooltipImage(g: Gfx, st: ItemStack): TooltipImage | null { return this.game.survival.bundles.is(st.id) && !st.hideTooltip && !st.hidden?.includes('bundle_contents') ? bundleTooltip(this.game, g, st, (s) => this.styledName(s)) : null; }
   /**
    * The tooltip lines of a stack's components, each line after `indent` (a loaded crossbow's projectiles have theirs indented):
    * ChargedProjectiles, Fireworks, FireworkExplosion and PotionContents.addToTooltip
@@ -506,13 +517,21 @@ export abstract class RecipeBookScreen extends ContainerScreen {
   protected renderBeforeCarried(g: Gfx, mx: number, my: number, now: number) { this.book.render(g, mx, my, now); }
   renderOver(g: Gfx, mx: number, my: number, now: number) { super.renderOver(g, mx, my, now); this.book.renderTooltip(g, mx, my, this.hovered); }
   charTyped(ch: string): boolean { return this.book.charTyped(ch) || super.charTyped(ch); }
-  keyDown(e: KeyboardEvent): boolean { return this.book.keyPressed(e) || super.keyDown(e); }
+  keyDown(e: KeyboardEvent): boolean {
+    if (this.book.keyPressed(e)) return true;
+    // (26.4: the repeat key places the last recipe again, unless a text field has the keys)
+    if (this.game.options.keys.repeatRecipeOrTrade.matches(keyName(e.code)) && !this.inputCaptured() && this.tryRepeatLastRecipe(e.shiftKey)) return true;
+    return super.keyDown(e);
+  }
+  /** tryRepeatLastRecipe: with the book open, and not as a spectator */
+  private tryRepeatLastRecipe(useMax: boolean) { return this.book.isVisible() && !this.game.survival.spectator && this.book.repeatLastRecipe(useMax); }
   keyUp(e: KeyboardEvent): boolean { this.book.keyReleased(); return super.keyUp(e); }
   inputCaptured(): boolean { return super.inputCaptured() || this.book.capturesInput(); }
   paste(text: string): boolean { return this.book.paste(text) || super.paste(text); }
   copy(): string | null { return this.book.copy() ?? super.copy(); }
   cut(): string | null { return this.book.cut() ?? super.cut(); }
   mouseDown(mx: number, my: number, button: number, dbl = false): boolean {
+    if (this.game.options.keys.repeatRecipeOrTrade.matches(mouseName(button)) && this.tryRepeatLastRecipe(this.ui.shift)) return true;
     if (this.book.mouseClicked(mx, my, button, this.ui.shift)) return true;
     return this.widthTooNarrow && this.book.isVisible() ? true : super.mouseDown(mx, my, button, dbl);
   }
@@ -571,6 +590,17 @@ export class ChestScreen extends ContainerScreen {
     const im = g.a.files[this.texture], rows = (this.menu as ChestMenu).rows; if (!im) return;
     g.image(im, this.left, this.top, 176, rows * 18 + 17, 0, 0, 176, rows * 18 + 17);
     g.image(im, this.left, this.top + rows * 18 + 17, 176, 96, 0, 126, 176, 96);
+  }
+}
+/**
+ * JukeboxScreen (26.4): a chest that stands on a jukebox; the disc it plays next says so in its tooltip ("Playing next")
+ */
+export class JukeboxScreen extends ChestScreen {
+  constructor(game: Game, menu: ChestMenu, title: string, private playingNext: () => number | null) { super(game, menu, title); }
+  protected itemTooltip(st: ItemStack, slot: Slot | null = null): string[] {
+    const lines = super.itemTooltip(st, slot), next = slot ? this.playingNext() : null;
+    if (slot && next !== null && slot.index === next) lines.push(this.game.uiAssets.tr('record.playingNext'));
+    return lines;
   }
 }
 /** ShulkerBoxScreen */
@@ -823,7 +853,8 @@ export class BeaconScreen extends ContainerScreen {
   renderOver(g: Gfx, mx: number, my: number, now: number) {
     super.renderOver(g, mx, my, now);
     const b = this.at(mx, my), a = this.game.uiAssets; if (!b) return;
-    g.tooltip([b.kind === 'confirm' ? a.tr('gui.done') : b.kind === 'cancel' ? a.tr('gui.cancel') : a.tr('effect.minecraft.' + b.effect) + (b.kind === 'upgrade' ? ' II' : '')], mx, my);
+    // (the buttons' Tooltip.create: under the button, MenuTooltipPositioner)
+    g.widgetTooltip([b.kind === 'confirm' ? a.tr('gui.done') : b.kind === 'cancel' ? a.tr('gui.cancel') : a.tr('effect.minecraft.' + b.effect) + (b.kind === 'upgrade' ? ' II' : '')], mx, my, b.x, b.y, 22, 22);
   }
   mouseDown(mx: number, my: number, button: number, dbl = false): boolean {
     const b = button === LEFT ? this.at(mx, my) : null;
@@ -1043,7 +1074,8 @@ export class StonecutterScreen extends ContainerScreen {
     const x = this.left + 52, y = this.top + 14, list = this.m.recipesForInput;
     for (let i = this.startIndex; i < this.startIndex + 12 && i < list.length; i++) {
       const k = i - this.startIndex, px = x + (k % 4) * 16, py = y + Math.trunc(k / 4) * 18 + 2;
-      if (mx >= px && mx < px + 16 && my >= py && my < py + 18) this.tooltip(g, this.itemTooltip(list[i].result), mx, my, tooltipStyle(list[i].result));
+      // (26.4: the recipe's button has the item's tooltip, Tooltip.createForItem)
+      if (mx >= px && mx < px + 16 && my >= py && my < py + 18) g.itemTooltip(this.itemTooltip(list[i].result), mx, my, null, tooltipStyle(list[i].result), !list[i].result.noSplit);
     }
   }
   mouseDown(mx: number, my: number, button: number, dbl = false): boolean {
@@ -1177,23 +1209,41 @@ export class LoomScreen extends ContainerScreen {
 }
 /** MerchantScreen: the list of offers (seven at a time), the payment slots, the experience bar of the villager's level */
 export class MerchantScreen extends ContainerScreen {
-  private shopItem = 0; private scrollOff = 0; private dragging = false;
+  /** the trade picked last (MerchantScreen.selectedOfferIndex, hasSelectedTrade: the repeat key picks it again) */
+  private selected = 0; private hasSelectedTrade = false;
+  /**
+   * 26.4: the offers are buttons of 88 by 20 in a ScrollableLayout 139 high at (5, 18), scrolled by the pixel (20 a notch,
+   * the villager's own scroller of 27 on the right, dragged by how far the pointer moves)
+   */
+  private scroll = 0; private dragging = false; private dragY = 0;
   constructor(game: Game, menu: MerchantMenu, title: string) {
     super(game, menu);
     this.texture = 'villager'; this.title = title; this.imageWidth = 276; this.imageHeight = 166; this.inventoryLabel = game.uiAssets.tr('container.inventory');
   }
   private get m() { return this.menu as MerchantMenu; }
-  private canScroll(n: number) { return n > 7; }
+  private maxScroll() { return Math.max(0, this.m.offers.length * 20 - 139); }
+  private setScroll(v: number) { this.scroll = Math.min(Math.max(v, 0), this.maxScroll()); }
+  /** AbstractScrollArea.scrollBarY with the scroller's fixed height */
+  private scrollerY() { const max = this.maxScroll(), y = this.top + 18; return max === 0 ? y : Math.max(y, Math.trunc((Math.trunc(this.scroll) * (139 - 27)) / max) + y); }
+  private overList(mx: number, my: number) { return mx >= this.left + 5 && mx < this.left + 5 + 95 && my >= this.top + 18 && my < this.top + 18 + 139; }
+  private overScrollbar(mx: number, my: number) { const x = this.left + 94; return mx >= x && mx <= x + 6 && my >= this.top + 18 && my < this.top + 18 + 139; }
+  /** the offer under the pointer, or -1 */
+  private offerAt(mx: number, my: number): number {
+    if (!this.overList(mx, my) || mx >= this.left + 5 + 88) return -1;
+    const i = Math.floor((my - (this.top + 18 - Math.trunc(this.scroll))) / 20);
+    return i >= 0 && i < this.m.offers.length ? i : -1;
+  }
+  /** tradesChanged: the scroll kept, a choice past the end goes back to the first */
+  private offersSeen: unknown = null;
+  private checkOffers() {
+    const offers = this.m.offers; if (offers === this.offersSeen) return;
+    this.offersSeen = offers; this.setScroll(this.scroll); if (this.selected >= offers.length) this.selected = 0;
+  }
   protected renderBg(g: Gfx) {
+    this.checkOffers();
     const im = g.a.files[this.texture], left = this.left, top = this.top, offers = this.m.offers;
     if (im) g.image(im, left, top, 276, 166, 0, 0, 276, 166);
-    if (offers.length && this.shopItem >= 0 && this.shopItem < offers.length && offers[this.shopItem].uses >= offers[this.shopItem].maxUses) g.sprite('container/villager/out_of_stock', left + 83 + 99, top + 35, 28, 21);
-    // the trade offer buttons (Button.Plain, no label)
-    for (let i = 0; i < 7; i++) {
-      if (i >= offers.length) continue;
-      const bx = left + 5, by = top + 18 + 20 * i, over = this.ui.mx >= bx && this.ui.mx < bx + 88 && this.ui.my >= by && this.ui.my < by + 20;
-      g.sprite(over ? 'widget/button_highlighted' : 'widget/button', bx, by, 88, 20);
-    }
+    if (offers.length && this.selected >= 0 && this.selected < offers.length && offers[this.selected].uses >= offers[this.selected].maxUses) g.sprite('container/villager/out_of_stock', left + 83 + 99, top + 35, 28, 21);
   }
   protected renderLabels(g: Gfx) {
     const a = this.game.uiAssets, lv = this.m.villager.level, left = this.left, top = this.top;
@@ -1205,23 +1255,16 @@ export class MerchantScreen extends ContainerScreen {
   }
   /** Villager.showProgressBar: a merchant with levels */
   private showProgressBar() { return this.m.villager.showProgressBar; }
-  render(g: Gfx, mx: number, my: number, now = 0) {
-    super.render(g, mx, my, now);
-  }
   renderOver(g: Gfx, mx: number, my: number, now: number) {
     const offers = this.m.offers, left = this.left, top = this.top, hud = this.game.hud;
     if (offers.length) {
-      // MerchantScreen.extractScroller
-      const steps = offers.length + 1 - 7;
-      if (steps > 1) {
-        const leftOver = 139 - (27 + Math.trunc(((steps - 1) * 139) / steps)), stepH = 1 + Math.trunc(leftOver / steps) + Math.trunc(139 / steps);
-        let off = Math.min(113, this.scrollOff * stepH); if (this.scrollOff === steps - 1) off = 113;
-        g.sprite('container/villager/scroller', left + 94, top + 18 + off, 6, 27);
-      } else g.sprite('container/villager/scroller_disabled', left + 94, top + 18, 6, 27);
-      let y = top + 16 + 1, i = 0;
-      for (const o of offers) {
-        if (this.canScroll(offers.length) && (i < this.scrollOff || i >= 7 + this.scrollOff)) { i++; continue; }
-        const dy = y + 2, base = o.a, cost = { ...o.a, count: costA(o, this.game.survival.items) }, x1 = left + 5 + 5;
+      // ScrollableLayout.Container: the buttons cut to the list, then its scroller
+      const c = g.ctx, y0 = top + 18 - Math.trunc(this.scroll), hovered = this.offerAt(mx, my);
+      c.save(); c.beginPath(); c.rect(left + 5, top + 18, 95, 139); c.clip();
+      offers.forEach((o, i) => {
+        const by = y0 + i * 20; if (by + 20 < top + 18 || by > top + 18 + 139) return;
+        g.sprite(i === hovered ? 'widget/button_highlighted' : 'widget/button', left + 5, by, 88, 20);
+        const dy = by + 1, base = o.a, cost = { ...o.a, count: costA(o, this.game.survival.items) }, x1 = left + 5 + 5;
         // extractAndDecorateCostA: a lowered price shows the old one struck through
         if (base.count === cost.count) hud.stack(g, cost, x1, dy);
         else {
@@ -1233,18 +1276,20 @@ export class MerchantScreen extends ContainerScreen {
         if (o.b) hud.stack(g, o.b, left + 5 + 35, dy);
         g.sprite(o.uses >= o.maxUses ? 'container/villager/trade_arrow_out_of_stock' : 'container/villager/trade_arrow', left + 5 + 35 + 20, dy + 3, 10, 9);
         hud.stack(g, o.result, left + 5 + 68, dy);
-        y += 20; i++;
-      }
-      const sel = offers[Math.min(this.shopItem, offers.length - 1)];
+      });
+      c.restore();
+      // AbstractScrollArea.extractScrollbar: the villager's scroller, or its disabled one when there is nothing to scroll
+      const sx = left + 94;
+      if (this.maxScroll() === 0) { g.sprite('container/villager/scroller_disabled', sx, top + 18, 6, 27); if (this.overScrollbar(mx, my)) g.requestCursor('not-allowed'); }
+      else { g.sprite('container/villager/scroller', sx, this.scrollerY(), 6, 27); if (this.overScrollbar(mx, my)) g.requestCursor(this.dragging ? 'ns-resize' : 'pointer'); }
+      const sel = offers[Math.min(this.selected, offers.length - 1)];
       if (this.showProgressBar()) this.progressBar(g, left, top);
       if (sel && sel.uses >= sel.maxUses && this.m.villager.canRestock !== false && mx >= left + 186 && mx < left + 186 + 22 && my >= top + 35 && my < top + 35 + 21) this.tooltip(g, this.game.uiAssets.tr('merchant.deprecated'), mx, my);
-      // TradeOfferButton.extractToolTip
-      for (let b = 0; b < 7; b++) {
-        const bx = left + 5, by = top + 18 + 20 * b;
-        if (!(mx >= bx && mx < bx + 88 && my >= by && my < by + 20) || offers.length <= b + this.scrollOff) continue;
-        const o = offers[b + this.scrollOff];
+      // TradeOfferButton.extractTooltip
+      if (hovered >= 0) {
+        const o = offers[hovered], bx = left + 5;
         const st = mx < bx + 20 ? { ...o.a, count: costA(o, this.game.survival.items) } : mx < bx + 50 && mx > bx + 30 ? o.b : mx > bx + 65 ? o.result : null;
-        if (st) this.tooltip(g, this.itemTooltip(st), mx, my, tooltipStyle(st));
+        if (st) this.tooltip(g, this.itemTooltip(st), mx, my, tooltipStyle(st), true);
       }
     }
     super.renderOver(g, mx, my, now);
@@ -1265,34 +1310,42 @@ export class MerchantScreen extends ContainerScreen {
       if (rs && fw > 0) g.image(g.a.atlas, left + 136 + w, top + 16, fw, 5, rs.x + (w * rs.w) / 102, rs.y, (fw * rs.w) / 102, rs.h);
     }
   }
+  /** MerchantScreen.selectTrade: the payment moved in, and on a server the trade picked told (ServerboundSelectTradePacket) */
+  private selectTrade(i: number) {
+    this.selected = i; this.hasSelectedTrade = true;
+    this.m.tryMoveItems(i); this.game.remote?.boxes.selectTrade(this.m, i);
+  }
+  /** tryRepeatTrade: the repeat key (26.4) picks the trade picked last again */
+  private tryRepeatTrade(): boolean { if (!this.hasSelectedTrade) return false; uiSound.click(); this.selectTrade(this.selected); return true; }
+  keyDown(e: KeyboardEvent): boolean {
+    if (this.game.options.keys.repeatRecipeOrTrade.matches(keyName(e.code)) && !this.inputCaptured() && this.tryRepeatTrade()) return true;
+    return super.keyDown(e);
+  }
   mouseDown(mx: number, my: number, button: number, dbl = false): boolean {
-    const left = this.left, top = this.top, offers = this.m.offers;
-    if (button === LEFT) {
-      if (this.canScroll(offers.length) && mx > left + 94 && mx < left + 94 + 6 && my > top + 18 && my <= top + 18 + 139 + 1) this.dragging = true;
-      for (let b = 0; b < 7; b++) {
-        const bx = left + 5, by = top + 18 + 20 * b;
-        if (mx >= bx && mx < bx + 88 && my >= by && my < by + 20 && b < offers.length) {
-          // MerchantScreen.postButtonClick: the payment moved in, and on a server the trade picked told (ServerboundSelectTradePacket)
-          uiSound.click(); this.shopItem = b + this.scrollOff; this.m.tryMoveItems(this.shopItem); this.game.remote?.boxes.selectTrade(this.m, this.shopItem); return true;
-        }
-      }
+    if (this.game.options.keys.repeatRecipeOrTrade.matches(mouseName(button)) && this.tryRepeatTrade()) return true;
+    if (button === LEFT && this.overList(mx, my)) {
+      this.checkOffers();
+      // AbstractScrollArea.updateScrolling: a press on the scroller grabs it
+      if (this.maxScroll() > 0 && this.overScrollbar(mx, my)) { this.dragging = true; this.dragY = my; return true; }
+      const i = this.offerAt(mx, my);
+      if (i >= 0) { uiSound.click(); this.selectTrade(i); return true; }
     }
     return super.mouseDown(mx, my, button, dbl);
   }
   mouseMove(mx: number, my: number) {
     if (this.dragging) {
-      const n = this.m.offers.length, t0 = this.top + 18, t1 = t0 + 139, max = n - 7;
-      const s = Math.fround(Math.fround((my - t0 - 13.5) / (t1 - t0 - 27)) * max + 0.5);
-      this.scrollOff = Math.min(Math.max(Math.trunc(s), 0), Math.max(max, 0));
+      // AbstractScrollArea.mouseDragged: above the list the top, below it the bottom, else as far as the pointer went
+      const top = this.top + 18, max = this.maxScroll();
+      if (my < top) this.setScroll(0); else if (my > top + 139) this.setScroll(max);
+      else this.setScroll(this.scroll + (my - this.dragY) * (Math.max(1, max) / Math.max(1, 139 - 27)));
+      this.dragY = my;
     }
     super.mouseMove(mx, my);
   }
   mouseUp(mx: number, my: number, button = 0): boolean { this.dragging = false; return super.mouseUp(mx, my, button); }
   mouseScrolled(mx: number, my: number, sx: number, sy: number): boolean {
-    if (super.mouseScrolled(mx, my, sx, sy)) return true;
-    const n = this.m.offers.length;
-    if (this.canScroll(n)) this.scrollOff = Math.min(Math.max(Math.trunc(this.scrollOff - sy), 0), n - 7);
-    return true;
+    if (this.overList(mx, my) && this.maxScroll() > 0) { this.setScroll(this.scroll - sy * 20); return true; }
+    return super.mouseScrolled(mx, my, sx, sy);
   }
 }
 /** ItemLore: the lines of a stack's lore (its lore component, kept as SNBT), each a text component, as formatted text */

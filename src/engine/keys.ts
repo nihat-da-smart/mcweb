@@ -72,10 +72,12 @@ export class KeyBinds {
   shift: KeyMapping; sprint: KeyMapping; use: KeyMapping; attack: KeyMapping;
   inventory = this.add('key.inventory', 'key.keyboard.e', 'inventory'); swapOffhand = this.add('key.swapOffhand', 'key.keyboard.f', 'inventory');
   drop = this.add('key.drop', 'key.keyboard.q', 'inventory');
+  /** 26.4: the last recipe of the recipe book, or the trade chosen last, again */
+  repeatRecipeOrTrade = this.add('key.repeatRecipeOrTrade', 'key.keyboard.r', 'inventory');
   pickItem = this.add('key.pickItem', 'key.mouse.middle', 'gameplay');
   chat = this.add('key.chat', 'key.keyboard.t', 'multiplayer'); playerList = this.add('key.playerlist', 'key.keyboard.tab', 'multiplayer');
   command = this.add('key.command', 'key.keyboard.slash', 'multiplayer'); friends = this.add('key.friends', 'key.keyboard.o', 'multiplayer');
-  socialInteractions = this.add('key.socialInteractions', 'key.keyboard.p', 'multiplayer');
+  otherPlayers = this.add('key.otherPlayers', 'key.keyboard.p', 'multiplayer');
   screenshot = this.add('key.screenshot', 'key.keyboard.f2', 'misc'); togglePerspective = this.add('key.togglePerspective', 'key.keyboard.f5', 'misc');
   smoothCamera = this.add('key.smoothCamera', UNKNOWN, 'misc'); fullscreen = this.add('key.fullscreen', 'key.keyboard.f11', 'misc');
   advancements = this.add('key.advancements', 'key.keyboard.l', 'misc'); quickActions = this.add('key.quickActions', 'key.keyboard.g', 'misc');
@@ -126,7 +128,14 @@ export class KeyBinds {
   resetToggleKeys() { for (const k of this.all) if (k instanceof ToggleKeyMapping) k.reset(); }
   /** the bindings that differ from the defaults, as saved with the options */
   toJSON(): Record<string, string> { const o: Record<string, string> = {}; for (const k of this.all) if (!k.isDefault) o[k.name] = k.key; return o; }
-  load(o: unknown) { if (o && typeof o === 'object') for (const k of this.all) { const v = (o as Record<string, unknown>)[k.name]; if (typeof v === 'string' && v.startsWith('key.')) k.key = v; } this.resetMapping(); }
+  load(o: unknown) {
+    if (o && typeof o === 'object') {
+      // (26.4 calls the social interactions key Other Players: a binding saved under the old name is kept)
+      const saved = o as Record<string, unknown>; if (saved['key.otherPlayers'] === undefined && saved['key.socialInteractions'] !== undefined) saved['key.otherPlayers'] = saved['key.socialInteractions'];
+      for (const k of this.all) { const v = saved[k.name]; if (typeof v === 'string' && v.startsWith('key.')) k.key = v; }
+    }
+    this.resetMapping();
+  }
   /** KeyBindsList order: by category, then by the explicit order, then by the translated name */
   sorted(tr: (key: string) => string): KeyMapping[] {
     return this.all.slice().sort((a, b) => (a.category === b.category ? (a.order === b.order ? (tr(a.name) < tr(b.name) ? -1 : tr(a.name) > tr(b.name) ? 1 : 0) : a.order - b.order) : CATEGORIES.indexOf(a.category) - CATEGORIES.indexOf(b.category)));

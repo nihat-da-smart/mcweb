@@ -163,7 +163,7 @@ function playerData(g: Game, e: Ent): Compound {
   if (inv.items[40]) put(eq, 'offhand', stackTag(inv.items[40]!));
   for (const [slot, i] of [['feet', 36], ['legs', 37], ['chest', 38], ['head', 39]] as const) if (inv.items[i]) put(eq, slot, stackTag(inv.items[i]!));
   if (eq.v.size) put(c, 'equipment', eq);
-  put(c, 'DataVersion', int(5023));
+  put(c, 'DataVersion', int(5136));
   put(c, 'Inventory', slotted(inv.items, 0, 36));
   put(c, 'SelectedItemSlot', int(inv.selected)); put(c, 'SleepTimer', short(0));
   put(c, 'XpP', float(sv.xpProgress)); put(c, 'XpLevel', int(sv.xpLevel)); put(c, 'XpTotal', int(sv.xpTotal)); put(c, 'XpSeed', int(sv.enchantSeed)); put(c, 'Score', int(sv.xpTotal));

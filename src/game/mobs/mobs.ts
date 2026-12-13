@@ -91,6 +91,11 @@ export interface Blast {
 }
 /** the player's RandomSource where a mob's own would be used */
 const MATH_RND = { int: (n: number) => Math.floor(Math.random() * n), float: () => Math.random() };
+/** the level events of the changes of kind: their sound, and whether its pitch is the narrow one (26.4's frostbite changes) */
+const CONVERSION_EVENTS: Record<number, [string, boolean]> = {
+  1040: ['entity.zombie.converted_to_drowned', false], 1041: ['entity.husk.converted_to_zombie', false], 1048: ['entity.skeleton.converted_to_stray', false],
+  1056: ['entity.zombie.converted_to_frostbite', true], 1057: ['entity.frostbite.converted_to_zombie', true], 1058: ['entity.drowned.converted_to_zombie', false],
+};
 export class Mobs {
   list: Mob[] = []; defs: Record<string, MobDef>; world: MobWorld;
   /** the evoker fangs about (EvokerFangs entities) */
@@ -115,6 +120,7 @@ export class Mobs {
       skyDarken: () => Math.trunc(15 - (g.env.get('gameplay/sky_light_level', 1) as number)), gameTime: () => g.gameTime,
       thundering: () => g.weather.isThundering(),
       mobGriefing: () => g.rules.mobGriefing !== false,
+      fastLava: () => g.sim.fastLava,
       rule: (k) => g.rules[k],
       allied: (a, b) => this.allied(a, b), inTeam: (t) => !!this.teamOf(t), pushOk: (a, b) => this.pushOk(a, b),
       deathEffects: (m) => this.deathEffects(m, m.effects), infested: (m) => this.infested(m),
@@ -124,7 +130,7 @@ export class Mobs {
       damageIs: (type, tag) => g.survival.ench.damageIs(type, tag),
       spawningMonsters: () => g.rules.spawnMobs && g.rules.spawnMonsters,
       setBlock: (x, y, z, st) => { g.sim.setBlock(x, y, z, st, 3); }, destroyBlock: (x, y, z, drop, by) => { const was = g.sim.actor; g.sim.actor = by ?? null; try { g.sim.destroyBlock(x, y, z, drop); } finally { g.sim.actor = was; } },
-      breakEffect: (x, y, z, st) => g.sim.event(2001, x, y, z, st), biomeAt: (x, y, z) => this.biomeAt(x, y, z),
+      breakEffect: (x, y, z, st, silent) => g.sim.event(silent ? 2014 : 2001, x, y, z, st), biomeAt: (x, y, z) => this.biomeAt(x, y, z),
       heightAt: (x, z) => g.weather.height(x, z),
       clipReaches: (x, y, z, bx, by, bz) => { const h = clipLine(g.world, b, info, x, y, z, bx + 0.5, by + 0.5, bz + 0.5); return !h || (h.bx === bx && h.by === by && h.bz === bz); },
       get player() { return self.player; }, get mobs() { return self.list; }, itemData: g.itemData,
@@ -158,7 +164,7 @@ export class Mobs {
       throwProjectile: (owner, item, x, y, z, dx, dy, dz, pow, unc) => g.projectiles.throwFromMob(owner, item, x, y, z, dx, dy, dz, pow, unc),
       biomeTag: (biome, tag) => (g.worldgen.biomeTags['minecraft:' + tag] ?? []).includes('minecraft:' + biome),
       modDeath: (m) => { if (g.mods) g.mods.emit('entityDeath', { type: 'minecraft:' + m.def.type, x: m.x, y: m.y, z: m.z, uuid: mobUuid(m), name: (m.data.customName as string | undefined) ?? null, byPlayer: m.killedByPlayer, damage: m.lastDamageType ? (m.lastDamageType.includes(':') ? '' : 'minecraft:') + m.lastDamageType : null }); },
-      envAt: (name, x, y, z) => { const i = g.world.biomeNames.indexOf(g.biomeNameAt(Math.floor(x), Math.floor(y), Math.floor(z))); try { return g.env.point(name, Math.max(0, i), g.dayTime); } catch { return undefined; } },
+      envAt: (name, x, y, z) => { try { return g.env.point(name, g.biomeIndexAt(Math.floor(x), Math.floor(y), Math.floor(z)), g.dayTime); } catch { return undefined; } },
       canSurvive: (x, y, z, block) => g.sim.rules.canSurvive(b.id(block), x, y, z, g.sim),
       eject: (m) => { if (g.player.vehicle === m) g.mounts.dismount(); }, riderFall: (dist, mult, type) => sv().riderFall(dist, mult, type),
       dismountPlayer: () => { const bt = g.boats?.riding(); if (bt) g.boats.boats.stopRiding(bt, g.player as unknown as BoatPeer); else if (g.player.vehicle) g.mounts.dismount(); },
@@ -211,6 +217,11 @@ export class Mobs {
           explode: (m, x, y, z, power, fire) => this.explode({ x, y, z, radius: power, kind: g.rules.mobGriefing ? 'tnt' : 'none', source: m, owner: m, fire }),
           signal: (x, y, z) => g.sim.redstone.getBestOwnOrNeighbourSignal(x, y, z),
           dropLeash: (m) => this.dropLeash(m, true),
+          locationCond: (m, req, active) => {
+            const self = { onGround: m.onGround, vehicle: !!m.vehicle, flying: false, movedBy: g.blocks.name(g.world.getState(Math.floor(m.x), Math.floor(m.y - 0.500001), Math.floor(m.z))), hSpeed: Math.hypot(m.x - m.ox, m.z - m.oz), tick: m.tickCount };
+            return sv().ench.cond(req, 1, { self, active }, sv().erand);
+          },
+          locationEffect: (m, e, became) => sv().locationEffectAt(e, 1, m.x, m.y, m.z, m, became),
         };
       })(),
       // StructureManager.getStructureWithPieceAt for a structure tag
@@ -300,17 +311,17 @@ export class Mobs {
       playerHasEffect: (id) => sv().effects.has(id),
       // Entity.isInClouds (clouds of some colour, the box within their four blocks of height) or Level.precipitationAt
       fastHealing: (x, y, z, top) => {
-        const b = g.world.biomeQuart(Math.floor(x) >> 2, Math.floor(y) >> 2, Math.floor(z) >> 2), col = g.env.point('visual/cloud_color', b) as number[], ch = g.env.point('visual/cloud_height', b) as number;
+        const b = g.biomeIndexAt(Math.floor(x), Math.floor(y), Math.floor(z)), col = g.env.point('visual/cloud_color', b) as number[], ch = g.env.point('visual/cloud_height', b) as number;
         if (col[3] !== 0 && top >= ch && y <= ch + 4) return true;
         return g.weather.precipitating(Math.floor(x), Math.floor(y), Math.floor(z));
       },
       // Level.isBrightOutside: fifteen minus the darkening of the sky (night and weather) is at least eleven
       brightOutside: () => Math.trunc(15 - (g.env.get('gameplay/sky_light_level', 1) as number)) < 4,
       difficulty: (x, z) => {
-        // DifficultyInstance.calculateDifficulty: the age of the world, the time players have spent in the chunk (more of it on
-        // Hard), the moon; halved on Easy, none on Peaceful
+        // DifficultyInstance.calculateDifficulty: the age of the world (the overworld's clock, ServerLevel.getOverworldClockTime),
+        // the time players have spent in the chunk (more of it on Hard), the moon; halved on Easy, none on Peaceful
         const base = g.difficulty; if (base === 0) return 0;
-        const f = Math.fround, gs = f(Math.min(Math.max(f((g.gameTime - 72000) / 1440000), 0), 1) * 0.25), moon = MOON_BRIGHTNESS[Math.max(0, MOON_PHASES.indexOf(g.env.get('visual/moon_phase', 1)))];
+        const f = Math.fround, gs = f(Math.min(Math.max(f((g.dayTime - 72000) / 1440000), 0), 1) * 0.25), moon = MOON_BRIGHTNESS[Math.max(0, MOON_PHASES.indexOf(g.env.get('visual/moon_phase', 1)))];
         const c = x !== undefined && z !== undefined ? g.world.get(Math.floor(x) >> 4, Math.floor(z) >> 4) : null;
         let local = f(f(Math.min(Math.max(f((c?.inhabited ?? 0) / 3600000), 0), 1) * (base === 3 ? 1 : 0.75)) + Math.min(Math.max(f(moon * 0.25), 0), gs));
         if (base === 1) local = f(local * 0.5);
@@ -426,9 +437,10 @@ export class Mobs {
           sim.setBlock(x, y, z, s2, 3); g.vibes.atBlock('block_place', x, y, z, by, s2); return true;
         },
       },
-      eatBlock: (x, y, z, grassBlock) => {
+      // EatBlockGoal (26.4: LevelEvent.playParticlesAndSoundDestroyBlock, only the fragments for a silent one)
+      eatBlock: (x, y, z, grassBlock, silent) => {
         const sim = g.sim;
-        if (grassBlock) { sim.event(2001, x, y, z, b.id('grass_block')); sim.setBlock(x, y, z, b.id('dirt'), 2); } else sim.destroyBlock(x, y, z, false);
+        if (grassBlock) { sim.event(silent ? 2014 : 2001, x, y, z, b.id('grass_block')); sim.setBlock(x, y, z, b.id('dirt'), 2); } else sim.destroyBlock(x, y, z, false);
       },
       nether: {
         fireballs: {
@@ -626,7 +638,7 @@ export class Mobs {
     return m;
   }
   /** Mob.convertTo: the mob is replaced by one of another kind with its age, rotation, health share, equipment and data */
-  convert(mob: Mob, type: string, sound?: string, keep = true, keepLoot = keep): Mob | null {
+  convert(mob: Mob, type: string, sound?: string | number, keep = true, keepLoot = keep): Mob | null {
     const def = this.defs[type]; if (!def || mob.removed) return null;
     const n = this.make(def); n.setPos(mob.x, mob.y, mob.z); n.yRot = n.yRotO = mob.yRot; n.yBodyRot = n.yBodyRotO = mob.yBodyRot; n.yHeadRot = n.yHeadRotO = mob.yHeadRot; n.xRot = mob.xRot;
     n.age = mob.age; if (keep) n.hand = mob.hand; n.vx = mob.vx; n.vy = mob.vy; n.vz = mob.vz; n.fireTicks = mob.fireTicks;
@@ -640,7 +652,12 @@ export class Mobs {
     const was = mobUuidIfAny(mob), team = was ? this.game.scoreboard.teamOfHolder(was) : undefined;
     if (team) { this.game.scoreboard.join(this.game.cmdEntities.mob(n).uuid, team.name); this.game.scoreboard.leave(was!); }
     mob.removed = true; this.list.push(n);
-    if (sound) this.world.sound(sound, mob.x, mob.y, mob.z, 2, (Math.random() - Math.random()) * 0.2 + 1);
+    if (typeof sound === 'number') {
+      // LevelEventHandler: the sounds of the changes (1056 and 1057, 26.4's, with their own pitch), at the block of the new mob
+      // (ConversionTracker: not when it is silent)
+      const ev = CONVERSION_EVENTS[sound];
+      if (ev && !n.data.silent) this.world.sound(ev[0], Math.floor(n.x) + 0.5, Math.floor(n.y) + 0.5, Math.floor(n.z) + 0.5, 2, ev[1] ? Math.fround(Math.random()) * 0.1 + 0.9 : (Math.random() - Math.random()) * 0.2 + 1);
+    } else if (sound) this.world.sound(sound, mob.x, mob.y, mob.z, 2, (Math.random() - Math.random()) * 0.2 + 1);
     return n;
   }
   // ---------------- leads (Leashable, LeadItem, LeashFenceKnotEntity)
@@ -1041,10 +1058,10 @@ export class Mobs {
   /** the kinds of mob that exist here (what /summon and entity selectors accept) */
   types(): string[] { return Object.keys(this.defs); }
   /** the biome at a block, without its namespace */
-  biomeAt(x: number, y: number, z: number): string { const w = this.game.world; return (w.biomeNames[w.biomeQuart(x >> 2, y >> 2, z >> 2)] ?? '').replace('minecraft:', ''); }
+  biomeAt(x: number, y: number, z: number): string { return this.game.biomeNameAt(x, y, z).replace('minecraft:', ''); }
   /** climate of the farm animal variants at a position */
   private climate(x: number, y: number, z: number): string {
-    const w = this.game.world, name = (w.biomeNames[w.biomeQuart(x >> 2, y >> 2, z >> 2)] ?? '').replace('minecraft:', '');
+    const name = this.biomeAt(x, y, z);
     return this.coldBiomes.has(name) ? 'cold' : this.warmBiomes.has(name) ? 'warm' : 'temperate';
   }
   /** `reason`: EntitySpawnReason.STRUCTURE for the mobs of a structure's template (whose saved data comes first) */
@@ -1252,7 +1269,8 @@ export class Mobs {
   fromNbt: ((m: Mob, nbt: any) => void) | null = null;
   spawnForChunk(cx: number, cz: number, seed: bigint) {
     const g = this.game, w = g.world, info = g.info, xo = cx << 4, zo = cz << 4;
-    const biome = w.biomeNames[w.biomeQuart((xo + 8) >> 2, 319 >> 2, (zo + 8) >> 2)], def = g.worldgen.biomes[biome]?.attributes ?? {};
+    // (NoiseBasedChunkGenerator.spawnOriginalMobs: the attributes at the chunk's corner, at the top of the world)
+    const biome = g.biomeNameAt(xo, w.buildTop - 1, zo), def = g.worldgen.biomes[biome]?.attributes ?? {};
     const spawns: any[] = def['minecraft:gameplay/natural_mob_spawns']?.argument?.spawns_by_category?.creature ?? [];
     if (!spawns.length) return;
     const prob = def['minecraft:gameplay/creature_world_gen_spawn_probability']?.argument ?? def['minecraft:gameplay/creature_world_gen_spawn_probability'] ?? 0.1;
@@ -1391,6 +1409,12 @@ export class Mobs {
           g.sim.redstone.touchOre(fx, fy, fz); g.turtleEggs.tread(fx, fy, fz, m, 100); g.sculk.stepOn(fx, fy, fz, m, m.x, m.y, m.z);
           // MagmaBlock.stepOn: the floor burns what walks on it (a mob never steps carefully)
           if (g.blocks.name(g.world.getState(fx, fy, fz)) === 'magma_block') m.hurt('hot_floor', 1);
+          // BrittleIceBlock.stepOn (26.4): a mob cracks brittle ice when mobs may grief, unless it is of the cold's own kinds
+          if (g.rules.mobGriefing !== false && !m.def.tags?.has('does_not_break_brittle_ice')) g.sim.brittleStep(fx, fy, fz);
+        } else if (m instanceof Shulker && m.face === 0 && g.rules.mobGriefing !== false && !m.def.tags?.has('does_not_break_brittle_ice')) {
+          // (Shulker.tick, 26.4: one that clings to the floor steps on brittle ice under it all the time)
+          const fx = Math.floor(m.x), fy = Math.floor(m.y) - 1, fz = Math.floor(m.z);
+          if (g.blocks.name(g.world.getState(fx, fy, fz)) === 'brittle_ice') g.sim.brittleStep(fx, fy, fz);
         }
       }
       // Entity.push between the player and a mob it touches
@@ -1427,8 +1451,6 @@ export class Mobs {
       }
       this.emitters = this.emitters.filter((e) => e.life < 3);
     }
-    // (ServerChunkCache.tickChunks: nothing of this in a debug world)
-    if (g.isDebugLevel()) return;
     this.tickInhabited();
     this.naturalSpawn();
     this.phantomSpawner();
@@ -1549,6 +1571,15 @@ export class Mobs {
       if (++c.inhabited % 6000 === 0) c.unsaved = true;
     }
   }
+  /**
+   * ServerChunkCache.getLastSpawnState for the debug screen: the chunks mobs spawn in around the player (17 by 17) and the
+   * mobs of each category that count against its cap
+   */
+  spawnState(): { chunks: number; counts: Record<string, number> } {
+    const w = this.game.world, counts: Record<string, number> = {};
+    for (const m of this.list) if (m.alive && !m.data.persistent && !m.customPersistence() && !m.vehicle && !m.leash && w.isLoaded(Math.floor(m.x), Math.floor(m.z))) counts[m.category] = (counts[m.category] ?? 0) + 1;
+    return { chunks: 17 * 17, counts };
+  }
   private naturalSpawn() {
     const g = this.game, w = g.world, p = g.player, pcx = Math.floor(p.x / 16), pcz = Math.floor(p.z / 16), counts = this.counts;
     // game rule spawn_mobs; a spectator does not count as a player mobs spawn around
@@ -1595,7 +1626,7 @@ export class Mobs {
         // isRightDistanceToPlayerAndSpawnPoint: not within 24 blocks of the player or of the world spawn
         if (dist <= 576 || !w.isLoaded(x, z)) continue;
         const ws = g.worldSpawn; if (ws && (xx - ws[0] - 0.5) ** 2 + (sy - ws[1] - 0.5) ** 2 + (zz - ws[2] - 0.5) ** 2 < 576) continue;
-        const biome = w.biomeNames[w.biomeQuart(x >> 2, sy >> 2, z >> 2)], list = this.mobsAt(cat, x, sy, z, biome);
+        const biome = g.biomeNameAt(x, sy, z), list = this.mobsAt(cat, x, sy, z, biome);
         if (!pick) {
           let total = 0; for (const e of list) total += e.weight ?? 1;
           if (total <= 0) break;
@@ -1743,6 +1774,8 @@ export class Mobs {
   private validSpawnOn(md: MobDef | undefined, s: number): boolean {
     const info = this.game.info, name = this.game.blocks.name(s);
     if (name === 'magma_block') return !!md?.fireImmune;
+    // ice, frost walker's ice and brittle ice: polar bears only
+    if (name === 'ice' || name === 'frosted_ice' || name === 'brittle_ice') return md?.type === 'polar_bear';
     if (info.flags[s] & F.VALID_SPAWN) return true;
     return (md?.type === 'parrot' || md?.type === 'ocelot') && info.isA(this.game.blocks.name(s), 'LeavesBlock');
   }
@@ -1848,7 +1881,8 @@ export class Mobs {
       for (const e of sv.entities.items) { if (e.dead) continue; const h = hit(e.x, e.y, e.z, e.y + 0.2125, [e.x - 0.125, e.y, e.z - 0.125, e.x + 0.125, e.y + 0.25, e.z + 0.125]); if (h) { e.vx += h[1]; e.vy += h[2]; e.vz += h[3]; } }
       for (const m of this.list) {
         if (m === o.source || m.removed || !m.alive || m.ignoresExplosion()) continue;
-        const h = hit(m.x, m.y, m.z, m.eyeY, m.box()); if (h) { m.vx += h[1]; m.vy += h[2]; m.vz += h[3]; }
+        // (Entity.isPushedByExplosions, 26.4: not one that rides something)
+        const h = hit(m.x, m.y, m.z, m.eyeY, m.box()); if (h && !m.vehicle) { m.vx += h[1]; m.vy += h[2]; m.vz += h[3]; }
       }
       for (const a of g.projectiles.arrows) { if (a.dead || a.inGround) continue; const h = hit(a.x, a.y, a.z, a.y + 0.13, [a.x - 0.25, a.y, a.z - 0.25, a.x + 0.25, a.y + 0.5, a.z + 0.25]); if (h) { a.vx += h[1]; a.vy += h[2]; a.vz += h[3]; } }
       for (const t of g.projectiles.tnt) { if (t.dead) continue; const h = hit(t.x, t.y, t.z, t.y, [t.x - 0.49, t.y, t.z - 0.49, t.x + 0.49, t.y + 0.98, t.z + 0.49]); if (h) { t.vx += h[1]; t.vy += h[2]; t.vz += h[3]; } }
@@ -1857,7 +1891,7 @@ export class Mobs {
       if (!sv.dead && !sv.spectator) {
         const h = hit(p.x, p.y, p.z, p.y + p.eyeHeight, p.box());
         if (h) {
-          if (!(sv.creative && p.flying)) { p.vx += h[1]; p.vy += h[2]; p.vz += h[3]; }
+          if (!(sv.creative && p.flying) && !p.vehicle) { p.vx += h[1]; p.vy += h[2]; p.vz += h[3]; }
           // ServerPlayer.onExplosionHit: a wind charge's push spares the fall from above where it struck; a fall that starts
           // above where the push came counts for FALL_AFTER_EXPLOSION (from the charge)
           sv.ignoreFallFromImpulse(!!wind.windCharge, p.y);
@@ -1895,7 +1929,8 @@ export class Mobs {
       if (!h) continue;
       // (the explosion_knockback_resistance attribute takes its share of the push)
       const kr = 1 - Math.min(Math.max(m.explosionKbResist(), 0), 1);
-      m.hurt(type, h[0], src); m.vx += h[1] * kr; m.vy += h[2] * kr; m.vz += h[3] * kr;
+      // (Entity.isPushedByExplosions, 26.4: not one that rides something)
+      m.hurt(type, h[0], src); if (!m.vehicle) { m.vx += h[1] * kr; m.vy += h[2] * kr; m.vz += h[3] * kr; }
     }
     // end crystals go up in the blast (without another explosion of their own)
     g.endFight.blast(hit, o.owner ? (o.owner.isPlayer ? 'player' : (o.owner as Mob)) : null);
@@ -1920,7 +1955,7 @@ export class Mobs {
     const p = g.player;
     if (!sv.dead && !sv.spectator) {
       const h = hit(p.x, p.y, p.z, p.y + p.eyeHeight, p.box());
-      if (h) { sv.hurt(type, h[0], src); if (!(sv.creative && p.flying)) { p.vx += h[1]; p.vy += h[2]; p.vz += h[3]; } sv.ignoreFallFromImpulse(false, p.y); g.advancements.explosionKnock(p.x, p.y, p.z, o.source ? g.advancements.mobEnt(o.source) : o.tnt ? { type: 'tnt', x: o.x, y: o.y, z: o.z } : null); }
+      if (h) { sv.hurt(type, h[0], src); if (!(sv.creative && p.flying) && !p.vehicle) { p.vx += h[1]; p.vy += h[2]; p.vz += h[3]; } sv.ignoreFallFromImpulse(false, p.y); g.advancements.explosionKnock(p.x, p.y, p.z, o.source ? g.advancements.mobEnt(o.source) : o.tnt ? { type: 'tnt', x: o.x, y: o.y, z: o.z } : null); }
     }
     // interactWithBlocks: in random order every block drops its loot and turns to air. A mob's explosion leaves the blocks
     // alone without the game rule mob_griefing and thins the drops out by mob_explosion_drop_decay; TNT's by
@@ -2191,6 +2226,8 @@ export class Mobs {
       return true;
     }
     if (m instanceof SnowGolem) return m.shear();
+    // SulfurCube.shear (readyForShearing: a block in it, not lit)
+    if (m instanceof SulfurCube) { if (!m.hasBody || m.primed) return false; m.shear(); return true; }
     // Bogged.shear: its mushrooms
     if (m.def.type === 'bogged' && !m.data.sheared) {
       g.sounds.play('entity.bogged.shear', 1, 1, [m.x, m.y, m.z]); m.data.sheared = true;
@@ -2217,6 +2254,8 @@ export class Mobs {
   private interactQuiet = false;
   private interactWith(m: Mob): boolean {
     const g = this.game, sv = g.survival, held = sv.inv.held;
+    // Player.interactOn (26.4): nothing while what is in the hand cools down
+    if (held && sv.isOnCooldown(held.id)) return false;
     // AbstractNautilus.interact: whatever is done to it, it stays
     if (m instanceof AbstractNautilus) m.data.persistent = true;
     // Mob.checkAndHandleImportantInteractions and NameTagItem.interactLivingEntity: a name tag with a name names the mob, which
@@ -2253,7 +2292,14 @@ export class Mobs {
     if (m instanceof SulfurCube && m.alive) {
       const r = m.interactWith(held ?? null);
       if (r === 'feed' || r === 'swallow') { if (!sv.creative) sv.consumeHeld(); return true; }
-      if (r === 'light') { if (!sv.creative) { if (held!.id === 'flint_and_steel') sv.damageHeld(1); else sv.consumeHeld(); } return true; }
+      // (26.4: with the sound of what lit it, at its block: FlintAndSteelItem.playSound or FireChargeItem.playSound)
+      if (r === 'light') {
+        const at: [number, number, number] = [Math.floor(m.x) + 0.5, Math.floor(m.y) + 0.5, Math.floor(m.z) + 0.5], R = g.sim.random;
+        if (held!.id === 'flint_and_steel') g.sounds.play('item.flintandsteel.use', 1, Math.fround(R.nextFloat() * 0.4 + 0.8), at, 'player');
+        else g.sounds.play('item.firecharge.use', 1, Math.fround(Math.fround(R.nextFloat() - R.nextFloat()) * 0.2 + 1), at, 'block');
+        if (!sv.creative) { if (held!.id === 'flint_and_steel') sv.damageHeld(1); else sv.consumeHeld(); }
+        return true;
+      }
       if (r === 'disabled') { g.overlayMessage(g.uiAssets.tr('block.minecraft.tnt.disabled')); return false; }
       if (r === 'shear') { g.vibes.post('shear', m.x, m.y, m.z, this.player); if (!sv.creative) sv.damageHeld(1); return true; }
       if (r === 'bucket') {
@@ -2272,6 +2318,17 @@ export class Mobs {
       if (!this.shear(m)) return false;
       g.vibes.post('shear', m.x, m.y, m.z, this.player);
       if (!sv.creative) sv.damageHeld(1);
+      return true;
+    }
+    // Sheep.mobInteract (26.4): a dye of sheep_wool_dyes colours the wool of one that is not shorn, with the dye's sound (and is
+    // used up even in creative: ItemStack.shrink); the colour it already has takes the click and nothing more
+    if (m.def.type === 'sheep' && held && sv.items.inTag(held.id, 'sheep_wool_dyes') && m.alive && !m.data.sheared) {
+      const dye = g.itemData.get(held.id, 'dye') as string | undefined;
+      if (dye && dye !== (m.data.color ?? 'white')) {
+        g.sounds.play('item.dye.use', 1, 1, [m.x, m.y, m.z], 'player');
+        m.data.color = dye;
+        if (--held.count <= 0) sv.inv.items[sv.inv.heldSlot] = null;
+      }
       return true;
     }
     // MushroomCow.mobInteract: a bowl fills with stew (a suspicious one with what a brown one was fed, which it then forgets);
@@ -2377,12 +2434,18 @@ export class Mobs {
       return true;
     }
     // Mob.attemptToShearEquipment: shears take a nautilus's armour off, then its saddle (not while it carries someone)
-    if (m instanceof AbstractNautilus && held?.id === 'shears' && !m.isVehicle && !g.input.shift && (m.equip[0] || m.equip[1])) {
-      const slot = m.equip[1] ? 1 : 0, st = m.equip[slot]!; m.equip[slot] = null;
-      sv.entities.spawn(m.x, m.y + (m.baby ? 0.5 : 1.1375), m.z, st);
-      m.playSound(String((g.itemData.get(st.id, 'equippable') as { shearing_sound?: string } | undefined)?.shearing_sound ?? 'item.saddle.unequip').replace('minecraft:', ''), 1, 1);
-      g.vibes.post('shear', m.x, m.y, m.z, this.player); this.interactQuiet = true;
+    // (what can be sheared, in the slot it is made for, not held on by Curse of Binding but in creative; 26.4: its shearing
+    // sound if it has one)
+    const shearable = (n: AbstractNautilus, i: number) => {
+      const st = n.equip[i], e = st ? (g.itemData.get(st.id, 'equippable') as { can_be_sheared?: boolean; slot?: string; shearing_sound?: string } | undefined) : undefined;
+      return st && e?.can_be_sheared && e.slot === (i === 1 ? 'body' : 'saddle') && (sv.creative || !sv.ench.has(st, 'prevent_armor_change')) ? e : null;
+    };
+    if (m instanceof AbstractNautilus && held?.id === 'shears' && !m.isVehicle && !g.input.shift && (shearable(m, 1) || shearable(m, 0))) {
+      const slot = shearable(m, 1) ? 1 : 0, e = shearable(m, slot)!, st = m.equip[slot]!; m.equip[slot] = null;
       if (!sv.creative) sv.damageHeld(1);
+      sv.entities.spawn(m.x, m.y + (m.baby ? 0.5 : 1.1375), m.z, st);
+      if (e.shearing_sound) m.playSound(e.shearing_sound.replace('minecraft:', ''), 1, 1);
+      g.vibes.post('shear', m.x, m.y, m.z, this.player); this.interactQuiet = true;
       return true;
     }
     // AbstractNautilus.mobInteract (a fish bucket fed to it leaves a water bucket: usePlayerItem, ItemUtils.createFilledResult)

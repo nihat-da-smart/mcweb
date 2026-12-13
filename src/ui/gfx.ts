@@ -13,6 +13,18 @@ export const FORMAT_COLORS: Record<string, number> = {
 
 /** a picture in a tooltip (the ClientTooltipComponent of a TooltipComponent: what a bundle holds) */
 export interface TooltipImage { width: number; height: number; draw(g: Gfx, x: number, y: number, w: number, h: number): void; }
+/** hover.ts's and click.ts's marks (U+E000 to U+EEFF, U+F000 to U+F8FF; U+E000 and U+F000 end a part) */
+const isHoverMark = (c: number) => c >= 0xe000 && c <= 0xeeff, isClickMark = (c: number) => c >= 0xf000 && c <= 0xf8ff;
+/** the parts of a formatting prefix Gfx.split made: colour, styles, font, tooltip mark, click mark */
+function splitPrefix(p: string): [string, string, string, string, string] {
+  let color = '', styles = '', font = '', hover = '', click = '';
+  for (const m of p.matchAll(/\u00a7(#[0-9a-fA-F]{6}|[\s\S])/g)) {
+    const raw = m[1].charCodeAt(0), c = m[1].toLowerCase();
+    if (isHoverMark(raw)) hover = m[0]; else if (isClickMark(raw)) click = m[0]; else if (isFontMark(raw)) font = m[0];
+    else if (c.startsWith('#') || FORMAT_COLORS[c] !== undefined) color = m[0]; else styles += m[0];
+  }
+  return [color, styles, font, hover, click];
+}
 export class Gfx {
   scale = 2; width = 0; height = 0;
   /** the pointer shape asked for while drawing this frame (GuiGraphics.requestCursor), as a CSS cursor name */
@@ -254,17 +266,104 @@ export class Gfx {
     }
     return ['tooltip/background', 'tooltip/frame'];
   }
-  tooltip(lines: string[], mx: number, my: number, image: TooltipImage | null = null, firstGap = true, style: string | null = null) {
-    // the picture of a tooltip (a bundle's contents) comes after the first line (setTooltipForNextFrame)
-    const rows: (string | TooltipImage)[] = [...lines]; if (image) rows.splice(lines.length ? 1 : 0, 0, image);
+  /**
+   * Font.split (StringSplitter.splitLines and its LineBreakFinder) of text with the formatting codes: lines no wider than
+   * maxWidth, broken at a line break or at the last space before the text runs over (within a word longer than a line),
+   * the space or line break left out, each line going on in the formatting the one before ended with; an empty line after
+   * a closing line break
+   */
+  split(s: string, maxWidth: number): string[] {
+    const out: string[] = [];
+    // the formatting in force: the colour (or none), the styles after it, the font, and the open tooltip and click marks
+    let color = '', styles = '', font = '', hover = '', click = '', bold = false, fnt = this.a.font;
+    const prefix = () => color + styles + font + hover + click;
+    let start = 0, pre = '', forceNewLine = false;
+    while (start < s.length) {
+      let w = 0, had = false, lastSpace = -1, spacePre = '', brk = -1, brkPre = '';
+      for (let i = start; i < s.length;) {
+        if (s[i] === '\u00a7' && i + 1 < s.length) {
+          const raw = s.charCodeAt(i + 1), c = s[i + 1].toLowerCase();
+          if (isHoverMark(raw)) hover = raw === 0xe000 ? '' : s.slice(i, i + 2);
+          else if (isClickMark(raw)) click = raw === 0xf000 ? '' : s.slice(i, i + 2);
+          else if (isFontMark(raw)) { font = s.slice(i, i + 2); fnt = this.a.fonts.ofMark(raw); }
+          else if (c === '#') { color = s.slice(i, i + 8); styles = ''; bold = false; i += 6; }
+          else if (c === 'r') { color = ''; styles = ''; font = ''; bold = false; fnt = this.a.font; }
+          else if (FORMAT_COLORS[c] !== undefined) { color = s.slice(i, i + 2); styles = ''; bold = false; }
+          else { styles += s.slice(i, i + 2); if (c === 'l') bold = true; }
+          i += 2; continue;
+        }
+        const cp = s.codePointAt(i)!, n = cp > 0xffff ? 2 : 1;
+        if (cp === 10) { brk = i; brkPre = prefix(); break; }
+        if (cp === 32) { lastSpace = i; spacePre = prefix(); }
+        const ch = String.fromCodePoint(cp), cw = fnt.advance(ch) + (bold ? this.boldOffset(fnt, ch) : 0);
+        w += cw;
+        if (had && w > maxWidth) { if (lastSpace !== -1) { brk = lastSpace; brkPre = spacePre; } else { brk = i; brkPre = prefix(); } break; }
+        had ||= cw !== 0;
+        i += n;
+      }
+      if (brk === -1) {
+        // (FlatComponents.getRemainder: what is left, if anything shows)
+        const rest = s.slice(start);
+        if (rest.replace(/\u00a7(#[0-9a-fA-F]{6}|.)/g, '')) { out.push(pre + rest); forceNewLine = false; }
+        else if (forceNewLine) out.push('');
+        return out;
+      }
+      out.push(pre + s.slice(start, brk));
+      // (the formatting goes on as it was where the line broke)
+      const skip = s[brk] === '\n' || s[brk] === ' ';
+      forceNewLine = s[brk] === '\n';
+      start = skip ? brk + 1 : brk; pre = brkPre;
+      [color, styles, font, hover, click] = splitPrefix(brkPre);
+      bold = styles.includes('\u00a7l'); fnt = font ? this.a.fonts.ofMark(font.charCodeAt(1)) : this.a.font;
+    }
+    if (forceNewLine) out.push('');
+    return out;
+  }
+  /**
+   * An item's tooltip in a slot (26.4: SlotWidget with Tooltip.createForItem): the title and the lines after it wrapped to
+   * 170 units unless the stack says not to (TooltipDisplay.split_lines), the picture (a bundle's) and a little room after
+   * the title's lines; beside the pointer
+   */
+  itemTooltip(lines: string[], mx: number, my: number, image: TooltipImage | null, style: string | null, split = true) {
+    if (!lines.length && !image) return;
+    let title = lines.length ? [lines[0]] : [], rest = lines.slice(1);
+    // (CommonComponents.joinLines: each line in its own formatting, nothing carried over from the one before)
+    if (split) { title = lines.length ? this.split(lines[0], 170) : []; rest = rest.length ? this.split(rest.join('\n\u00a7r'), 170) : []; }
+    this.tooltip([...title, ...rest], mx, my, image, true, style, split ? title.length : 1);
+  }
+  /**
+   * A widget's tooltip (Tooltip.create on a button, a slider, an edit box, a tab: WidgetTooltipHolder with the
+   * MenuTooltipPositioner): beside the pointer and pushed below the widget, the closer to its top the pointer the further
+   * down, or above it where there is no room below
+   */
+  widgetTooltip(lines: string[], mx: number, my: number, wx: number, wy: number, ww: number, wh: number) {
+    // (MenuTooltipPositioner.getOffset: Mth.lerp of the pointer's distance from an edge, from the widget's height less 3 to 5)
+    const offset = (y: number, edge: number) => Math.round(Math.fround((wh - 3) + Math.fround(Math.fround(Math.min(Math.abs(y - edge), wh) / wh) * (5 - (wh - 3)))));
+    this.tooltip(lines, mx, my, null, false, null, 1, (w, h) => {
+      let x = mx + 12, y = my;
+      if (x + w > this.width - 5) x = Math.max(mx - 12 - w, 9);
+      y += 3;
+      const padded = h + 3 + 3, lowest = wy + wh + 3 + offset(0, 0);
+      if (lowest + padded <= this.height - 5) y += offset(y, wy);
+      else y -= padded + offset(y, wy + wh);
+      return [x, y];
+    });
+  }
+  tooltip(lines: string[], mx: number, my: number, image: TooltipImage | null = null, firstGap = false, style: string | null = null, titleLines = 1, place?: (w: number, h: number) => [number, number]) {
+    // the picture of a tooltip (a bundle's contents) comes after the title's lines (setTooltipForNextFrame)
+    const rows: (string | TooltipImage)[] = [...lines]; if (image) rows.splice(lines.length ? Math.min(Math.max(titleLines, 1), lines.length) : 0, 0, image);
     if (!rows.length) return;
     const high = (r: string | TooltipImage) => (typeof r === 'string' ? 10 : r.height);
-    // (an item's tooltip keeps its first line a little apart, extraSpaceAfterFirstLine; other tooltips do not)
-    const gap = (i: number) => (firstGap && i === 0 ? 2 : 0);
-    const w = Math.max(...rows.map((r) => (typeof r === 'string' ? this.formattedWidth(r) : r.width))), h = rows.reduce((t, r) => t + high(r), firstGap && rows.length !== 1 ? 0 : -2);
+    // (an item's tooltip keeps the lines of its title a little apart, linesBeforeExtraSpace; other tooltips do not)
+    const extra = firstGap && titleLines > 0 && titleLines < rows.length, gap = (i: number) => (extra && i === titleLines - 1 ? 2 : 0);
+    const w = Math.max(...rows.map((r) => (typeof r === 'string' ? this.formattedWidth(r) : r.width))), h = rows.reduce((t, r) => t + high(r), extra ? 0 : -2);
     let x = mx + 12, y = my - 12;
-    if (x + w > this.width) x = Math.max(x - 24 - w, 4);
-    if (y + h + 3 > this.height) y = this.height - h - 3;
+    if (place) [x, y] = place(w, h);
+    else {
+      // (DefaultTooltipPositioner)
+      if (x + w > this.width) x = Math.max(x - 24 - w, 4);
+      if (y + h + 3 > this.height) y = this.height - h - 3;
+    }
     x = Math.floor(x); y = Math.floor(y);
     const [bg, frame] = this.tooltipSprites(style);
     this.sprite(bg, x - 12, y - 12, w + 24, h + 24); this.sprite(frame, x - 12, y - 12, w + 24, h + 24);

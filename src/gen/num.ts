@@ -116,10 +116,19 @@ export function obfuscateSeed(seed: bigint): bigint {
   const b = new Uint8Array(8); new DataView(b.buffer).setBigInt64(0, seed, true);
   return new DataView(sha256(b).buffer).getBigInt64(0, true);
 }
-// Mth.sin / Mth.cos table
+// Mth.sin / Mth.cos: a table of (float) Math.sin(i / 10430.378350470453) (65536 / 2 pi, a double) with the four quadrants exact,
+// read at the nearest entry (26.4 rounds the index and mirrors negative angles; before it truncated)
 const SIN = new Float32Array(65536);
-for (let i = 0; i < 65536; i++) SIN[i] = Math.sin(i / 10430.378350470453);
-const toLong16 = (d: number) => { const t = d < 0 ? Math.ceil(d) : Math.floor(d); return ((t % 65536) + 65536) % 65536; };
 const SIN_SCALE = 10430.378350470453;
-export const sinT = (d: number) => SIN[toLong16(d * SIN_SCALE)];
-export const cosT = (d: number) => SIN[toLong16(d * SIN_SCALE + 16384.0)];
+for (let i = 0; i < 65536; i++) SIN[i] = Math.sin(i / SIN_SCALE);
+SIN[0] = 0; SIN[16384] = 1; SIN[32768] = 0; SIN[49152] = -1;
+/** (int) ((long) d & 65535): the cast truncates toward zero and saturates at the long range (NaN is 0) */
+const toLong16 = (d: number) => {
+  if (d !== d) return 0;
+  if (d >= 9223372036854775807) return 65535;
+  if (d <= -9223372036854775808) return 0;
+  const t = d < 0 ? Math.ceil(d) : Math.floor(d);
+  return ((t % 65536) + 65536) % 65536;
+};
+export const sinT = (d: number) => (d >= 0 ? SIN[toLong16(d * SIN_SCALE + 0.5)] : -SIN[toLong16(-d * SIN_SCALE + 0.5)]);
+export const cosT = (d: number) => (d >= 0 ? SIN[toLong16(d * SIN_SCALE + 16384.0 + 0.5)] : SIN[toLong16(-d * SIN_SCALE + 16384.0 + 0.5)]);

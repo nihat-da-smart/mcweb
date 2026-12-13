@@ -37,14 +37,38 @@ public class McwebDump {
     return id;
   }
   static final LinkedHashMap<String, Integer> soundIds = new LinkedHashMap<>();
-  static int soundId(Block b) {
-    net.minecraft.world.level.block.SoundType t = b.defaultBlockState().getSoundType();
-    String k = "[" + t.getVolume() + "," + t.getPitch() + ",\"" + t.getBreakSound().location().getPath() + "\",\"" + t.getStepSound().location().getPath() + "\",\"" + t.getPlaceSound().location().getPath()
-      + "\",\"" + t.getHitSound().location().getPath() + "\",\"" + t.getFallSound().location().getPath() + "\"]";
+  // block sound sets are data (data/<ns>/block_sound_set/<path>.json in the jar): [volume, pitch, break, step, place, hit, fall]
+  static final Map<String, String> soundSetRows = new HashMap<>();
+  static String soundSetRow(Optional<net.minecraft.resources.ResourceKey<net.minecraft.world.level.block.sounds.BlockSoundSet>> key) {
+    if (key.isEmpty()) return "[1.0,1.0,\"\",\"\",\"\",\"\",\"\"]";
+    net.minecraft.resources.Identifier id = key.get().identifier();
+    return soundSetRows.computeIfAbsent(id.toString(), k -> {
+      String res = "/data/" + id.getNamespace() + "/block_sound_set/" + id.getPath() + ".json";
+      try (InputStream in = McwebDump.class.getResourceAsStream(res)) {
+        if (in == null) throw new IllegalStateException("no " + res);
+        com.google.gson.JsonObject o = com.google.gson.JsonParser.parseReader(new InputStreamReader(in, "UTF-8")).getAsJsonObject();
+        StringBuilder sb = new StringBuilder("[");
+        sb.append(o.has("volume") ? o.get("volume").getAsFloat() : 1.0F).append(',').append(o.has("pitch") ? o.get("pitch").getAsFloat() : 1.0F);
+        for (String f : new String[]{"break_sound", "step_sound", "place_sound", "hit_sound", "fall_sound"}) {
+          String name = "";
+          if (o.has(f)) {
+            com.google.gson.JsonElement e = o.get(f);
+            name = e.isJsonPrimitive() ? e.getAsString() : e.getAsJsonObject().get("sound_id").getAsString();
+            if (name.startsWith("minecraft:")) name = name.substring(10);
+          }
+          sb.append(",\"").append(name).append('"');
+        }
+        return sb.append(']').toString();
+      } catch (IOException ex) { throw new UncheckedIOException(ex); }
+    });
+  }
+  static int soundId(BlockState s) {
+    String k = soundSetRow(s.getSounds());
     Integer id = soundIds.get(k);
     if (id == null) { id = soundIds.size(); soundIds.put(k, id); }
     return id;
   }
+  static int soundId(Block b) { return soundId(b.defaultBlockState()); }
   /** class names from the block's class up to (excluding) Block, joined by '/' */
   static String classChain(Block b) {
     StringBuilder sb = new StringBuilder();
@@ -64,6 +88,7 @@ public class McwebDump {
     Direction[] dirs = Direction.values();
     shapeId(net.minecraft.world.phys.shapes.Shapes.empty(), Vec3.ZERO); // 0 = empty
     shapeId(net.minecraft.world.phys.shapes.Shapes.block(), Vec3.ZERO); // 1 = full cube
+    StringBuilder soundStates = new StringBuilder();
     StringBuilder flags = new StringBuilder(), light = new StringBuilder(), fluid = new StringBuilder(), col = new StringBuilder(), out = new StringBuilder(), occ = new StringBuilder(),
       sup = new StringBuilder(), faces = new StringBuilder(), sturdy = new StringBuilder(), speed = new StringBuilder(), color = new StringBuilder(), push = new StringBuilder();
     int n = 0;
@@ -96,14 +121,15 @@ public class McwebDump {
       try { if (s.isPathfindable(net.minecraft.world.level.pathfinder.PathComputationType.LAND)) f |= 1 << 27; } catch (Throwable t) {}
       try { if (s.isValidSpawn(g, p, net.minecraft.world.entity.EntityTypes.ZOMBIE)) f |= 1 << 28; } catch (Throwable t) {}
       try { if (s.isPathfindable(net.minecraft.world.level.pathfinder.PathComputationType.WATER)) f |= 1 << 29; } catch (Throwable t) {}
+      if (!s.shouldSpawnTerrainParticles()) f |= 1 << 30;
       flags.append(f);
       light.append(s.getLightEmission() | (s.getLightDampening() << 4));
       FluidState fs = s.getFluidState();
       int fl = 0;
       if (!fs.isEmpty()) {
-        fl = fs.getType().isSame(net.minecraft.world.level.material.Fluids.LAVA) ? 2 : 1;
+        fl = fs.is(net.minecraft.world.level.material.Fluids.LAVA) ? 2 : 1;
         if (fs.isSource()) fl |= 4;
-        try { if (fs.getValue(net.minecraft.world.level.material.FlowingFluid.FALLING)) fl |= 8; } catch (Throwable t) {}
+        if (fs.isFalling()) fl |= 8;
         fl |= fs.getAmount() << 4;
       }
       fluid.append(fl);
@@ -127,6 +153,7 @@ public class McwebDump {
       int mc = 0; try { mc = s.getMapColor(g, p).col; } catch (Throwable t) {}
       color.append(mc);
       push.append(s.getPistonPushReaction().ordinal());
+      if (!s.getSounds().equals(s.getBlock().defaultBlockState().getSounds())) { if (soundStates.length() > 0) soundStates.append(','); soundStates.append(n).append(',').append(soundId(s)); }
       n++;
     }
     // per block data
@@ -156,7 +183,7 @@ public class McwebDump {
             f.setAccessible(true);
             Object v = f.get(b);
             if (v instanceof net.minecraft.world.level.block.state.properties.BlockSetType t) {
-              extra(e, "set", q(t.name())); extra(e, "hand", String.valueOf(t.canOpenByHand()));
+              extra(e, "set", q(t.blockSoundSet().identifier().getPath())); extra(e, "hand", String.valueOf(t.canOpenByHand())); extra(e, "wind", String.valueOf(t.canOpenByWindCharge()));
               extra(e, "doorClose", snd(t.doorClose())); extra(e, "doorOpen", snd(t.doorOpen())); extra(e, "trapdoorClose", snd(t.trapdoorClose())); extra(e, "trapdoorOpen", snd(t.trapdoorOpen()));
               extra(e, "plateOff", snd(t.pressurePlateClickOff())); extra(e, "plateOn", snd(t.pressurePlateClickOn())); extra(e, "buttonOff", snd(t.buttonClickOff())); extra(e, "buttonOn", snd(t.buttonClickOn()));
               extra(e, "plate", q(t.pressurePlateSensitivity().name().toLowerCase()));
@@ -206,7 +233,7 @@ public class McwebDump {
     try (Writer w = new BufferedWriter(new FileWriter(args[0]))) {
       w.write("{\"count\":" + n + ",\"flags\":[" + flags + "],\"light\":[" + light + "],\"fluid\":[" + fluid + "],\"collision\":[" + col + "],\"outline\":[" + out + "],\"occlusion\":[" + occ
         + "],\"support\":[" + sup + "],\"faces\":[" + faces + "],\"sturdy\":[" + sturdy + "],\"destroySpeed\":[" + speed + "],\"mapColor\":[" + color + "],\"push\":[" + push
-        + "],\"transform\":[" + transform + "],\"blocks\":[" + blocks + "],\"soundTypes\":[" + String.join(",", soundIds.keySet()) + "],\"extras\":{" + extras + "},\"shapes\":[" + shapes + "]}");
+        + "],\"transform\":[" + transform + "],\"blocks\":[" + blocks + "],\"soundTypes\":[" + String.join(",", soundIds.keySet()) + "],\"soundStates\":[" + soundStates + "],\"extras\":{" + extras + "},\"shapes\":[" + shapes + "]}");
     }
     System.out.println("dumped " + n + " states, " + shapeIds.size() + " shapes");
     if (args.length > 1) dumpFeatureOrder(args[1]);

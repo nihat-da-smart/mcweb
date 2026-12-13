@@ -1,4 +1,4 @@
-// GameRules: the game rules of 26.3 with their categories, defaults and bounds (GameRules.register*), where the world keeps
+// GameRules: the game rules of 26.4 with their categories, defaults and bounds (GameRules.register*), where the world keeps
 // each one, and the access of the /gamerule command and the Edit Game Rules screens to them.
 import type { Game } from '../engine/game';
 

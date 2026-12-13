@@ -1,4 +1,5 @@
 // Item entities (ItemEntity): dropped stacks that fall, float, merge and get picked up.
+import { movesTouch } from '../shared/fall';
 import type { Sim } from '../sim/sim';
 import { F } from '../shared/stateinfo';
 import type { Items, ItemStack } from './items';
@@ -17,6 +18,8 @@ export interface ItemEntity {
   owner?: unknown;
   /** Entity.fallDistance, and whether the player threw it (ItemEntity.getOwner: a sculk shrieker knows who it was) */
   fall?: number; thrower?: boolean;
+  /** Entity.finalMovementsThisTick: its last move (from, to, the movement asked for), counted again on the ticks it rests */
+  lastMove?: number[];
   /** Entity.wasTouchingWater */
   wasInWater?: boolean;
   /** Entity.portalCooldown */
@@ -35,7 +38,7 @@ export class Entities {
   /** Entity.checkFallDamage (GameEvent.HIT_GROUND) and Block.stepOn of the block under a stack on the ground */
   onLand: ((e: ItemEntity) => void) | null = null; onStand: ((e: ItemEntity) => void) | null = null;
   /** Entity.doWaterSplashEffect (a stack that falls into water) and the bounce off a block (GameEvent.BOUNCE) */
-  onSplash: ((e: ItemEntity) => void) | null = null; onBounce: ((e: ItemEntity) => void) | null = null;
+  onSplash: ((e: ItemEntity, surface: number) => void) | null = null; onBounce: ((e: ItemEntity) => void) | null = null;
   /** a stack took damage (GameEvent.ENTITY_DAMAGE, from whoever did it) */
   onHurt: ((e: ItemEntity, by: unknown) => void) | null = null;
   /** Entity.handlePortal: true when the stack went through a portal into another dimension */
@@ -104,36 +107,57 @@ export class Entities {
       };
     }
   }
-  /** Entity.updateFluidHeightAndDoFluidPushing for one fluid: returns the depth, pushes the entity along the current */
-  private fluid(e: ItemEntity, kind: number, scale: number): number {
+  /**
+   * EntityFluidInteraction.update and applyCurrentsTo (26.4) for a stack: each fluid's current (the summed flow of the blocks
+   * it reaches, weaker where shallow) normalised at its flow scale (water 0.014, lava 0.0023333333 or 0.007 where it is
+   * fast), both added; a push too small to move a stack at rest is made 0.0045
+   */
+  private currents(e: ItemEntity) {
     const b = this.box(e), x0 = Math.floor(b[0] + 0.001), x1 = Math.ceil(b[3] - 0.001), y0 = Math.floor(b[1] + 0.001), y1 = Math.ceil(b[4] - 0.001), z0 = Math.floor(b[2] + 0.001), z1 = Math.ceil(b[5] - 0.001);
-    let depth = 0, fx = 0, fy = 0, fz = 0, count = 0;
+    const depth = [0, 0, 0], fx = [0, 0, 0], fy = [0, 0, 0], fz = [0, 0, 0], cnt = [0, 0, 0], info = this.sim.info;
     for (let x = x0; x < x1; x++) for (let y = y0; y < y1; y++) for (let z = z0; z < z1; z++) {
-      const h = this.fluids.fluidHeightAt(x, y, z, kind); if (h <= 0) continue;
+      const k = info.fluid[this.sim.get(x, y, z)] & 3; if (k !== 1 && k !== 2) continue;
+      const h = this.fluids.fluidHeightAt(x, y, z, k); if (h <= 0) continue;
       const top = y + h; if (top < b[1] + 0.001) continue;
-      depth = Math.max(top - (b[1] + 0.001), depth);
-      const f = this.fluids.flow(x, y, z, kind), sc = depth < 0.4 ? depth : 1;
-      fx += f[0] * sc; fy += f[1] * sc; fz += f[2] * sc; count++;
+      depth[k] = Math.max(top - b[1], depth[k]);
+      const v = this.fluids.flow(x, y, z, k), sc = depth[k] < 0.4 ? depth[k] : 1;
+      fx[k] += v[0] * sc; fy[k] += v[1] * sc; fz[k] += v[2] * sc; cnt[k]++;
     }
-    let len = Math.hypot(fx, fy, fz);
-    if (len > 0) {
-      // entities other than players are pushed with the normalised current
-      fx = (fx / len) * scale; fy = (fy / len) * scale; fz = (fz / len) * scale; len = scale;
-      if (Math.abs(e.vx) < 0.003 && Math.abs(e.vz) < 0.003 && len < 0.0045000000000000005) { const k = 0.0045000000000000005 / len; fx *= k; fy *= k; fz *= k; }
-      e.vx += fx; e.vy += fy; e.vz += fz;
+    let ix = 0, iy = 0, iz = 0;
+    for (let k = 1; k <= 2; k++) {
+      const l2 = fx[k] * fx[k] + fy[k] * fy[k] + fz[k] * fz[k]; if (!cnt[k] || l2 < Math.fround(1.0e-5)) continue;
+      const l = Math.sqrt(l2), sc = k === 1 ? 0.014 : this.sim.fastLava ? 0.007 : Math.fround(0.0023333333);
+      ix += (fx[k] / l) * sc; iy += (fy[k] / l) * sc; iz += (fz[k] / l) * sc;
     }
-    void count;
-    return depth;
+    const il = Math.sqrt(ix * ix + iy * iy + iz * iz), F45 = Math.fround(0.0045);
+    if ((e.vx + ix) * (e.vx + ix) + (e.vz + iz) * (e.vz + iz) < 9.0e-6 && il > Math.fround(1.0e-5) && il < F45) { ix = (ix / il) * F45; iy = (iy / il) * F45; iz = (iz / il) * F45; }
+    e.vx += ix; e.vy += iy; e.vz += iz;
   }
+  /**
+   * Entity.applyEffectsFromBlocks for a stack (26.4): Block.stepOn of what it lies on, then its fall: the move's (or, on a
+   * tick it rests, the last move's again: applyEffectsFromBlocksForLastMovements) drop is added, water touched on the way or
+   * around it ends it, lava halves it, and on the ground it lands (Block.fallOn, GameEvent.HIT_GROUND)
+   */
+  private itemFall(e: ItemEntity, moves: number[], water: number) {
+    const sim = this.sim;
+    if (e.onGround) this.onStand?.(e);
+    const r = movesTouch(moves, (x, y, z) => [x - W, y, z - W, x + W, y + H, z + W], (x, y, z) => sim.get(x, y, z), sim.info.fluid, (x, y, z) => this.fluids.fluidHeightAt(x, y, z, 1), (st) => (this.fallReset ??= sim.rules.tag('fall_damage_resetting'))[st] === 1, () => { e.fall = 0; });
+    let fall = e.fall ?? 0;
+    if (r.dy < 0) fall -= r.dy;
+    fall *= r.water || water > 0 ? 0 : this.fluidDepth(e, 2) > 0 ? 0.5 : 1;
+    e.fall = fall;
+    if (e.onGround) { if (fall > 0) this.onLand?.(e); e.fall = 0; }
+  }
+  private fallReset: Uint8Array | null = null;
   private tickItem(e: ItemEntity) {
     const sim = this.sim, info = sim.info;
     e.tickCount++;
     if (e.pickupDelay > 0 && e.pickupDelay !== 32767) e.pickupDelay--;
     e.ox = e.x; e.oy = e.y; e.oz = e.z;
     // the fluid state from the end of the previous tick decides between floating and falling
-    const water = this.fluidDepth(e, 1), lava = water > 0 ? 0 : this.fluidDepth(e, 2);
+    const water = this.fluidDepth(e, 1), surface = this.lastSurface, lava = water > 0 ? 0 : this.fluidDepth(e, 2);
     // Entity.updateFluidInteraction: a stack that falls into water splashes (not on its first tick)
-    if (water > 0 && !e.wasInWater && e.tickCount > 1 && !e.remote) this.onSplash?.(e);
+    if (water > 0 && !e.wasInWater && e.tickCount > 1 && !e.remote) this.onSplash?.(e, surface);
     e.wasInWater = water > 0;
     if (water > 0.1) { e.vx *= 0.99; e.vy += e.vy < 0.06 ? 5.0e-4 : 0; e.vz *= 0.99; }
     else if (lava > 0.1) { e.vx *= 0.95; e.vy += e.vy < 0.06 ? 5.0e-4 : 0; e.vz *= 0.95; }
@@ -144,10 +168,9 @@ export class Entities {
       const m = sim.collideBox(this.box(e), e.vx, e.vy, e.vz);
       const hitX = Math.abs(m[0] - e.vx) > 1e-9, hitZ = Math.abs(m[2] - e.vz) > 1e-9, hitY = Math.abs(m[1] - e.vy) > 1e-9;
       e.onGround = hitY && e.vy < 0;
+      e.lastMove = [e.x, e.y, e.z, e.x + m[0], e.y + m[1], e.z + m[2], e.vx, e.vy, e.vz];
       e.x += m[0]; e.y += m[1]; e.z += m[2];
-      // Entity.checkFallDamage: the fall (out of water) ends on the ground with a game event; then Block.stepOn
-      if (!(water > 0) && m[1] < 0) e.fall = (e.fall ?? 0) - m[1];
-      if (e.onGround) { if ((e.fall ?? 0) > 0 && !e.remote) this.onLand?.(e); e.fall = 0; if (!e.remote) this.onStand?.(e); }
+      if (!e.remote) this.itemFall(e, e.lastMove, water);
       if (hitX) e.vx = 0; if (hitZ) e.vz = 0;
       if (hitY) {
         // Entity.restituteMovementAfterCollisions: four fifths of a block's bounce for what is not alive (not off honey)
@@ -159,7 +182,7 @@ export class Entities {
       if (e.onGround) { const below = sim.get(Math.floor(e.x), Math.floor(e.y - 0.999999), Math.floor(e.z)); ground *= info.blockData.get(sim.blocks.name(below))?.friction ?? 0.6; }
       e.vx *= ground; e.vy *= 0.98; e.vz *= ground;
       if (e.onGround && e.vy < 0) e.vy *= -0.5;
-    }
+    } else if (!e.remote) this.itemFall(e, e.lastMove ?? [], water);
     // (a server's stack does no more here: the server merges, burns and takes it away)
     if (e.remote) return;
     // Entity.applyEffectsFromBlocks: the blocks the stack lies in hear about it (a wooden pressure plate goes down)
@@ -168,7 +191,7 @@ export class Entities {
     const moved = Math.floor(e.ox) !== Math.floor(e.x) || Math.floor(e.oy) !== Math.floor(e.y) || Math.floor(e.oz) !== Math.floor(e.z);
     if (e.tickCount % (moved ? 2 : 40) === 0 && this.mergable(e)) this.mergeNear(e);
     e.age++;
-    this.fluid(e, 1, 0.014) > 0 || this.fluid(e, 2, 0.0023333333333333335);
+    this.currents(e);
     // lava burns items, the void takes them, five minutes on the ground too
     const fireproof = this.it.data.has(e.stack.id, 'damage_resistant');
     if (this.fluidDepth(e, 2) > 0 && !fireproof) { this.destroyed(e); e.dead = true; }
@@ -190,10 +213,12 @@ export class Entities {
   private fluidDepth(e: ItemEntity, kind: number): number {
     const b = this.box(e); let depth = 0;
     for (let x = Math.floor(b[0] + 0.001); x < Math.ceil(b[3] - 0.001); x++) for (let y = Math.floor(b[1] + 0.001); y < Math.ceil(b[4] - 0.001); y++) for (let z = Math.floor(b[2] + 0.001); z < Math.ceil(b[5] - 0.001); z++) {
-      const h = this.fluids.fluidHeightAt(x, y, z, kind); if (h > 0 && y + h >= b[1] + 0.001) depth = Math.max(depth, y + h - (b[1] + 0.001));
+      const h = this.fluids.fluidHeightAt(x, y, z, kind); if (h > 0 && y + h >= b[1] + 0.001) { depth = Math.max(depth, y + h - (b[1] + 0.001)); this.lastSurface = y + h; }
     }
     return depth;
   }
+  /** the top of the last block of fluid fluidDepth found (EntityFluidInteraction's tracker position: where a splash comes up) */
+  lastSurface = 0;
   private inBlock(e: ItemEntity): boolean { return boxInBlock(this.sim, this.box(e)); }
   /** Entity.moveTowardsClosestSpace */
   private pushOut(e: ItemEntity) { moveTowardsClosestSpace(this.sim, this.rng, e, e.y + H / 2); }

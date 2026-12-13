@@ -32,6 +32,24 @@ function rewriteCalls(s: string, name: string, f: (args: string[]) => string): s
   return out + s.slice(last);
 }
 
+/** the definitions of functions that, with their integer vectors made float, have the very signature of another: left out */
+function dropRelaxedOverloads(src: string): string {
+  const head = /\b(\w+)\s+(\w+)\s*\(([^()]*)\)\s*\{/g, defs: { start: number; end: number; key: string; ints: boolean }[] = [];
+  let m: RegExpExecArray | null;
+  while ((m = head.exec(src))) {
+    if (/^(if|for|while|switch|return|else)$/.test(m[1]) || /^(if|for|while|switch)$/.test(m[2])) continue;
+    // the body: to its closing brace
+    let depth = 0, i = m.index + m[0].length - 1;
+    for (; i < src.length; i++) { if (src[i] === '{') depth++; else if (src[i] === '}' && --depth === 0) break; }
+    const params = m[3].split(',').map((p) => p.trim().replace(/\s+\w+$/, '').replace(/\b(in|const|highp|mediump|lowp)\s+/g, '')).join(',');
+    defs.push({ start: m.index, end: i + 1, key: m[2] + '(' + params.replace(/\b[iu]vec([234])\b/g, 'vec$1') + ')', ints: /\b[iu]vec[234]\b/.test(params) });
+    head.lastIndex = i + 1;
+  }
+  const drop = defs.filter((d) => d.ints && defs.some((o) => o !== d && !o.ints && o.key === d.key));
+  for (const d of drop.sort((a, b) => b.start - a.start)) src = src.slice(0, d.start) + src.slice(d.end);
+  return src;
+}
+
 export function translateGlsl(src: string, includes: Record<string, string>, defines: Record<string, string | number> = {}, relaxInts = false): GlslTranslation {
   const blocks = new Map<string, string[]>(), seen = new Set<string>();
   // #include <id> (and #moj_import, as packs for older versions write it), each file once
@@ -49,6 +67,9 @@ export function translateGlsl(src: string, includes: Record<string, string>, def
   });
   src = src.replace(/layout\s*\(\s*location\s*=\s*\d+\s*\)\s*/g, '').replace(/\bgl_VertexIndex\b/g, 'gl_VertexID');
   if (relaxInts) {
+    // (a function with an integer vector overload beside a float one, as sample_lightmap has since 26.4, would be defined
+    // twice once the integers are floats: the integer one goes)
+    src = dropRelaxedOverloads(src);
     src = src.replace(/\b[iu]vec([234])\b/g, 'vec$1');
     // (what has to stay integer: the texel a texelFetch takes, and textureSize's answer used as floats)
     src = rewriteCalls(src, 'texelFetch', (a) => 'texelFetch(' + a.map((x, i) => (i === 1 ? 'ivec2(' + x + ')' : x)).join(',') + ')');

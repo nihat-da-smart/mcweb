@@ -63,7 +63,14 @@ export function componentsTag(st: ItemStack): Compound | null {
   if (st.variant) p('painting/variant', str(ns(st.variant)));
   if (st.patterns?.length) p('banner_patterns', list(st.patterns.map((l) => compound({ pattern: str(ns(l.pattern)), color: str(l.color) }))));
   if (st.baseColor) p('base_color', str(st.baseColor));
-  if (st.hidden?.length) p('tooltip_display', compound({ hidden_components: list(st.hidden.map((h) => str(ns(h)))) }));
+  if (st.hidden?.length || st.hideTooltip || st.noSplit) {
+    // (TooltipDisplay.CODEC: what is as the default is left out)
+    const d = compound();
+    if (st.noSplit) put(d, 'split_lines', byte(0));
+    if (st.hideTooltip) put(d, 'hide_tooltip', byte(1));
+    if (st.hidden?.length) put(d, 'hidden_components', list(st.hidden.map((h) => str(ns(h)))));
+    p('tooltip_display', d);
+  }
   if (st.omen !== undefined) p('ominous_bottle_amplifier', int(st.omen));
   if (st.blockState) p('block_state', compound(Object.entries(st.blockState).map(([k, v]): [string, Tag] => [k, str(v)])));
   if (st.pot) { const d = compound(); ['back', 'left', 'right', 'front'].forEach((side, i) => { const id = st.pot![i]; if (id) put(d, side, compound({ id: str(ns(id)) })); }); p('pot_decorations', d); }
@@ -132,7 +139,7 @@ export function setComponent(st: ItemStack, key: string, v: Tag | null) {
 }
 /** a component taken off a stack (its own field or its SNBT) */
 function removeComponent(st: ItemStack, key: string) {
-  const own: Record<string, (keyof ItemStack)[]> = { damage: ['damage'], custom_name: ['name'], item_name: ['itemName'], rarity: ['rarity'], enchantments: ['ench'], stored_enchantments: ['stored'], repair_cost: ['repairCost'], potion_contents: ['potion'], dyed_color: ['color'], container: ['container'], charged_projectiles: ['charged'], bundle_contents: ['bundle'], fireworks: ['fireworks'], firework_explosion: ['explosion'], intangible_projectile: ['intangible'], trim: ['trim'], instrument: ['instrument'], banner_patterns: ['patterns'], base_color: ['baseColor'], tooltip_display: ['hidden'], ominous_bottle_amplifier: ['omen'], block_state: ['blockState'], map_id: ['map'], written_book_content: ['book'], writable_book_content: ['book'], lodestone_tracker: ['lodestone'] };
+  const own: Record<string, (keyof ItemStack)[]> = { damage: ['damage'], custom_name: ['name'], item_name: ['itemName'], rarity: ['rarity'], enchantments: ['ench'], stored_enchantments: ['stored'], repair_cost: ['repairCost'], potion_contents: ['potion'], dyed_color: ['color'], container: ['container'], charged_projectiles: ['charged'], bundle_contents: ['bundle'], fireworks: ['fireworks'], firework_explosion: ['explosion'], intangible_projectile: ['intangible'], trim: ['trim'], instrument: ['instrument'], banner_patterns: ['patterns'], base_color: ['baseColor'], tooltip_display: ['hidden', 'hideTooltip', 'noSplit'], ominous_bottle_amplifier: ['omen'], block_state: ['blockState'], map_id: ['map'], written_book_content: ['book'], writable_book_content: ['book'], lodestone_tracker: ['lodestone'] };
   for (const f of own[key] ?? []) delete (st as unknown as Record<string, unknown>)[f as string];
   if (st.extra) { delete st.extra['minecraft:' + key]; if (!Object.keys(st.extra).length) delete st.extra; }
 }
@@ -166,7 +173,11 @@ function applyComponent(st: ItemStack, key: string, v: Tag, items?: (id: string)
     case 'painting/variant': if (v.t === 'string') st.variant = short(v.v); break;
     case 'banner_patterns': if (v.t === 'list') st.patterns = v.v.flatMap((l) => (l.t === 'compound' && getString(l, 'pattern') ? [{ pattern: short(getString(l, 'pattern')!), color: getString(l, 'color') ?? 'white' }] : [])); break;
     case 'base_color': if (v.t === 'string') st.baseColor = v.v; break;
-    case 'tooltip_display': if (v.t === 'compound') { const h = (getList(v, 'hidden_components') ?? []).flatMap((x) => (x.t === 'string' ? [short(x.v)] : [])); if (h.length) st.hidden = h; } break;
+    case 'tooltip_display': if (v.t === 'compound') {
+      const h = (getList(v, 'hidden_components') ?? []).flatMap((x) => (x.t === 'string' ? [short(x.v)] : [])); if (h.length) st.hidden = h;
+      if (getBool(v, 'hide_tooltip', false)) st.hideTooltip = true;
+      if (!getBool(v, 'split_lines', true)) st.noSplit = true;
+    } break;
     case 'ominous_bottle_amplifier': if (isNumeric(v)) st.omen = Math.max(0, Math.min(4, intValue(v))); break;
     case 'block_state': if (v.t === 'compound') st.blockState = Object.fromEntries([...v.v].flatMap(([k, x]) => (x.t === 'string' ? [[k, x.v]] : []))); break;
     case 'pot_decorations': if (v.t === 'compound') { const side = (k: string) => { const x = v.v.get(k); return x ? short((x.t === 'string' ? x.v : getString(x as Compound, 'id')) ?? '') : ''; }; st.pot = [side('back'), side('left'), side('right'), side('front')]; } break;

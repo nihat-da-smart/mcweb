@@ -22,18 +22,21 @@ const waterBlock = (D: Core, s: number) => D.blocks.stateBlock[s] === D.blocks.s
 const emptyOrWater = (D: Core, s: number) => D.L.isAir(s) || waterBlock(D, s);
 const emptyOrWaterOrLava = (D: Core, s: number) => D.L.isAir(s) || waterBlock(D, s) || D.blocks.stateBlock[s] === D.blocks.stateBlock[D.L.LAVA];
 function placeBase(D: Core, S: Spel, x: number, y: number, z: number): boolean { if (!S.repl[D.L.get(x, y, z)]) return false; D.L.set(x, y, z, S.base); return true; }
-/** SpeleothemUtils.growSpeleothem */
-function grow(D: Core, S: Spel, x: number, y: number, z: number, tip: number, height: number, merged: boolean) {
+/**
+ * SpeleothemUtils.growSpeleothem: from the start along the tip direction, when the block behind is a base: base, middles,
+ * frustum, tip (26.4: the transformer, such as set_attached, changes the first one)
+ */
+function grow(D: Core, S: Spel, x: number, y: number, z: number, tip: number, height: number, merged: boolean, transformer = 'none') {
   const L = D.L, b = D.blocks;
   if (!isBase(D, S, L.get(x, y - DY[tip], z))) return;
-  const put = (thickness: string) => {
+  for (let remaining = height; remaining > 0; remaining--) {
+    const columnBase = remaining === height;
+    const thickness = remaining === 2 ? 'frustum' : remaining === 1 ? (merged ? 'tip_merge' : 'tip') : columnBase ? 'base' : 'middle';
     let s = b.with(b.with(S.pointed, 'vertical_direction', DIR_NAMES[tip]), 'thickness', thickness);
-    if (b.hasProp(s, 'waterlogged')) s = b.with(s, 'waterlogged', String(L.isWaterAt(x, y, z)));
+    if (columnBase && transformer === 'set_attached') s = D.trySet(s, 'attached', 'true');
+    if (b.stateBlock[s] === S.pointedBlock && b.hasProp(s, 'waterlogged')) s = b.with(s, 'waterlogged', String(L.isWaterAt(x, y, z)));
     L.set(x, y, z, s); y += DY[tip];
-  };
-  if (height >= 3) { put('base'); for (let i = 0; i < height - 3; i++) put('middle'); }
-  if (height >= 2) put('frustum');
-  if (height >= 1) put(merged ? 'tip_merge' : 'tip');
+  }
 }
 FEATURES.speleothem = (D, c, r, x, y, z) => {
   const L = D.L, S = spel(D, c);
@@ -70,6 +73,9 @@ FEATURES.speleothem_cluster = (D, c, r, ox, oy, oz) => {
   const clusterHeight = sampleInt(c.height, r), wetness = sampleFloat(c.wetness, r), density = sampleFloat(c.density, r), xRadius = sampleInt(c.radius, r), zRadius = sampleInt(c.radius, r);
   const range: number = c.floor_to_ceiling_search_range, maxDiff: number = c.max_stalagmite_stalactite_height_diff, deviation: number = c.height_deviation, thick = c.speleothem_block_layer_thickness;
   const chanceAtMax = f(c.chance_of_speleothem_at_max_distance_from_center), edgeDist: number = c.max_distance_from_edge_affecting_chance_of_speleothem, centerDist: number = c.max_distance_from_center_affecting_height_bias;
+  // (26.4) PlacementOptions: floor, ceiling or both, the transformer of the base, and whether water counts as room
+  const po = c.placement_options ?? {}, mode: string = po.placement_mode ?? 'floor_and_ceiling', transformer: string = po.base_block_transformer ?? 'none', allowWater = po.allow_water_placement ?? true;
+  const canPlace = (s: number) => (allowWater ? emptyOrWater(D, s) : L.isAir(s));
   const baseStone = D.tag('base_stone_overworld'), lavaB = b.stateBlock[L.LAVA];
   const adjacentOk = (x: number, y: number, z: number) => { const s = L.get(x, y, z); return baseStone[s] === 1 || L.isWater(s); };
   const canPool = (x: number, y: number, z: number) => {
@@ -86,25 +92,30 @@ FEATURES.speleothem_cluster = (D, c, r, ox, oy, oz) => {
     const v = f(mean + f(f(r.nextGaussian()) * deviation));
     return Math.trunc(v < 0 ? 0 : Math.min(v, maxHeight));
   };
+  // getAvailableSpeleothemHeight: how far from the start there is room, up to what is wanted
+  const available = (x: number, y: number, z: number, step: number, want: number) => { let n = 0; while (n < want && canPlace(L.get(x, y, z))) { n++; y += step; } return n; };
   const isLava = (x: number, y: number, z: number) => b.stateBlock[L.get(x, y, z)] === lavaB;
   for (let dx = -xRadius; dx <= xRadius; dx++) for (let dz = -zRadius; dz <= zRadius; dz++) {
     const chance = clampedMapF(Math.min(xRadius - Math.abs(dx), zRadius - Math.abs(dz)), 0.0, edgeDist, chanceAtMax, 1.0), x = ox + dx, z = oz + dz;
-    const col = scanColumn(D, x, oy, z, range, (s) => emptyOrWater(D, s), (s) => !emptyOrWater(D, s));
+    const col = scanColumn(D, x, oy, z, range, canPlace, (s) => !emptyOrWater(D, s));
     if (!col) continue;
-    const ceiling = col[1]; let floor = col[0];
+    // filterPlacementColumn: what the placement mode leaves of it
+    const scannedHeight = col[0] !== NONE && col[1] !== NONE ? col[1] - col[0] - 1 : -1;
+    const ceiling = mode !== 'floor_only' ? col[1] : NONE; let floor = mode !== 'ceiling_only' ? col[0] : NONE;
     if (ceiling === NONE && floor === NONE) continue;
+    const maxForColumn = mode !== 'floor_and_ceiling' && scannedHeight >= 0 ? Math.min(clusterHeight, scannedHeight) : clusterHeight;
     const wantPool = r.nextFloat() < wetness;
     if (wantPool && floor !== NONE && canPool(x, floor, z)) { L.set(x, floor, z, L.WATER); floor = floor - 1; }
     const wantStalactite = r.nextDouble() < chance; let stalactite = 0;
     if (ceiling !== NONE && wantStalactite && !isLava(x, ceiling, z)) {
       replaceWithBase(x, ceiling, z, sampleInt(thick, r), 1);
-      stalactite = spelHeight(dx, dz, floor !== NONE ? Math.min(clusterHeight, ceiling - floor) : clusterHeight);
+      stalactite = spelHeight(dx, dz, mode === 'floor_and_ceiling' && floor !== NONE ? Math.min(clusterHeight, ceiling - floor) : maxForColumn);
     }
     const wantStalagmite = r.nextDouble() < chance; let stalagmite = 0;
     if (floor !== NONE && wantStalagmite && !isLava(x, floor, z)) {
       replaceWithBase(x, floor, z, sampleInt(thick, r), -1);
       if (ceiling !== NONE) stalagmite = Math.max(0, stalactite + r.nextIntB(2 * maxDiff + 1) - maxDiff);
-      else stalagmite = spelHeight(dx, dz, clusterHeight);
+      else stalagmite = spelHeight(dx, dz, maxForColumn);
     }
     let aTite = stalactite, aMite = stalagmite;
     if (ceiling !== NONE && floor !== NONE && ceiling - stalactite <= floor + stalagmite) {
@@ -112,9 +123,11 @@ FEATURES.speleothem_cluster = (D, c, r, ox, oy, oz) => {
       const bottom = r.nextIntB(highest + 1 - lowest + 1) + lowest;
       aTite = ceiling - bottom; aMite = bottom - 1 - floor;
     }
+    if (ceiling !== NONE) aTite = available(x, ceiling - 1, z, -1, aTite);
+    if (floor !== NONE) aMite = available(x, floor + 1, z, 1, aMite);
     const merge = r.nextBoolean() && aTite > 0 && aMite > 0 && ceiling !== NONE && floor !== NONE && aTite + aMite === ceiling - floor - 1;
-    if (ceiling !== NONE) grow(D, S, x, ceiling - 1, z, DOWN, aTite, merge);
-    if (floor !== NONE) grow(D, S, x, floor + 1, z, UP, aMite, merge);
+    if (ceiling !== NONE) grow(D, S, x, ceiling - 1, z, DOWN, aTite, merge, transformer);
+    if (floor !== NONE) grow(D, S, x, floor + 1, z, UP, aMite, merge, transformer);
   }
   return true;
 };
@@ -125,8 +138,9 @@ function dripHeight(dist: number, radius: number, scale: number, bluntness: numb
   let h = scale * (p1 - p2 - p3); h = Math.max(h, 0.0);
   return (h / 0.384) * radius;
 }
-FEATURES.large_dripstone = (D, c, r, ox, oy, oz) => {
-  const L = D.L, b = D.blocks, repl = D.blockSet(c.replaceable_blocks), drip = D.id('dripstone_block'), dripB = b.stateBlock[drip], lavaB = b.stateBlock[L.LAVA], baseStone = D.tag('base_stone_overworld');
+/** LargeSpeleothemFeature (26.4: large dripstone made of any base block, such as packed ice for large icicles) */
+FEATURES.large_speleothem = (D, c, r, ox, oy, oz) => {
+  const L = D.L, b = D.blocks, repl = D.blockSet(c.replaceable_blocks), drip = (() => { const bk = b.stateBlock[D.state(c.base_block)]; return b.base[bk] + b.defOff[bk]; })(), dripB = b.stateBlock[drip], lavaB = b.stateBlock[L.LAVA], baseStone = D.tag('base_stone_overworld');
   if (!emptyOrWater(D, L.get(ox, oy, oz))) return false;
   const col = scanColumn(D, ox, oy, oz, c.floor_to_ceiling_search_range ?? 30, (s) => emptyOrWater(D, s), (s) => b.stateBlock[s] === dripB || repl[s] === 1 || b.stateBlock[s] === lavaB);
   if (!col || col[0] === NONE || col[1] === NONE) return false;
@@ -404,3 +418,97 @@ const carpetState = (D: Core, s: number, x: number, y: number, z: number, create
   L.set(x, y, z, carpetState(D, adjusted, x, y, z, true));
 };
 void OPPOSITE;
+
+// ---------------- crevasses (26.4)
+interface CrevasseColumn { x: number; y: number; z: number; orig: number; depth: number }
+const PI_F = f(Math.PI), TWO_PI_F = f(Math.PI * 2);
+/**
+ * CrevasseFeature: two branches wander away from the origin along the ice surface, each marking columns of surface to cut
+ * down into (narrower and shallower toward the ends). Columns cut off from the origin by a step of more than one block
+ * are dropped, then each column is carved down, its bottom flooded up to the fill level, its open sides sealed with the
+ * surface block it started as, and its top roofed over (brittle ice in vanilla).
+ */
+FEATURES.crevasse = (D, c, r, ox, oy, oz) => {
+  const L = D.L, b = D.blocks, fl = L.fluid;
+  const carvable = D.pred(c.carvable_blocks), barrier = D.pred(c.acceptable_barrier), surfaceProv = D.prov(c.surface_block), fillProv = D.prov(c.fill_block);
+  const maxWidth: number = c.max_width, branchLength = Math.trunc(c.max_length / 2), minFootprint: number = c.min_footprint;
+  const cursorRange: number = c.cursor_surface_search_range, columnRange: number = c.column_surface_search_range;
+  const twistiness = f(c.twistiness), tapering = f(c.tapering), turnFactor = f(c.turn_factor);
+  const carveDepth = sampleInt(c.carve_depth, r);
+  if (oy <= L.minY + carveDepth) return false;
+  const yaw0 = f(r.nextFloat() * TWO_PI_F), fillDepth = sampleInt(c.fill_depth, r);
+  const cols = new Map<number, CrevasseColumn>(), key = (x: number, z: number) => (x - ox + 1024) * 4096 + (z - oz + 1024);
+  // findCarvableSurface: from half the range above, down to the first carvable block with air above it
+  const surface = (x: number, cy: number, z: number, range: number): number => {
+    const top = cy + Math.trunc(range / 2), minY = Math.max(L.minY, top - range);
+    let aboveEmpty = L.isAir(L.get(x, top + 1, z));
+    for (let y = top; y >= minY; y--) {
+      if (carvable(x, y, z) && aboveEmpty) return y;
+      aboveEmpty = L.isAir(L.get(x, y, z));
+    }
+    return NONE;
+  };
+  const appendBranch = (yawStart: number) => {
+    let cx = ox, cz = oz, previousY = oy, yaw = yawStart, yawAcceleration = 0;
+    for (let step = 0; step < branchLength; step++) {
+      cx += Math.cos(yaw); cz += Math.sin(yaw);
+      const turnDirection = f(r.nextGaussian()), turnMagnitude = r.nextFloat();
+      yawAcceleration = f(f(yawAcceleration * 0.5) + f(f(turnDirection * turnMagnitude) * twistiness));
+      yaw = f(yaw + f(yawAcceleration * turnFactor));
+      const bx = Math.floor(cx), bz = Math.floor(cz), sy = surface(bx, previousY, bz, cursorRange);
+      if (sy === NONE) continue;
+      const taper = f(1 - f(f(step / branchLength) * tapering)), radius = Math.max(f(f(maxWidth * 0.5) * taper), 0.5), radiusSq = f(radius * radius);
+      const maxDepth = Math.max(Math.trunc(f(carveDepth * taper)), 1), reach = Math.ceil(radius);
+      for (let x = bx - reach; x <= bx + reach; x++) for (let z = bz - reach; z <= bz + reach; z++) {
+        const dx = x - bx, dz = z - bz;
+        if (dx * dx + dz * dz > radiusSq || cols.has(key(x, z))) continue;
+        const csy = surface(x, sy, z, columnRange);
+        if (csy === NONE) continue;
+        let depth = 1;
+        for (let ty = csy - 1; depth < maxDepth && carvable(x, ty, z); depth++) ty--;
+        cols.set(key(x, z), { x, y: csy, z, orig: L.get(x, csy, z), depth: depth - 1 });
+      }
+      previousY = sy;
+    }
+  };
+  for (let direction = 0; direction < 2; direction++) appendBranch(direction === 0 ? yaw0 : f(yaw0 + PI_F));
+  // removeDisconnectedColumns: keep what the origin reaches through neighbours that have no steep step around them
+  const steep = (col: CrevasseColumn) => { for (const d of HORIZONTAL) { const n = cols.get(key(col.x + DX[d], col.z + DZ[d])); if (n && Math.abs(col.y - n.y) > 1) return true; } return false; };
+  const origin = cols.get(key(ox, oz));
+  const kept: CrevasseColumn[] = [];
+  if (origin && !steep(origin)) {
+    const seen = new Set<number>([key(ox, oz)]); kept.push(origin);
+    for (let i = 0; i < kept.length; i++) for (const d of HORIZONTAL) {
+      const nx = kept[i].x + DX[d], nz = kept[i].z + DZ[d], k = key(nx, nz), n = cols.get(k);
+      if (n && !seen.has(k) && !steep(n)) { kept.push(n); seen.add(k); }
+    }
+  }
+  cols.clear(); for (const col of kept) cols.set(key(col.x, col.z), col);
+  if (cols.size < minFootprint) return false;
+  let lowest = Infinity; for (const col of kept) lowest = Math.min(lowest, col.y);
+  const fillLevel = Math.min(oy - fillDepth, lowest - 1), airBlock = b.stateBlock[0];
+  const exposesLiquid = (x: number, y: number, z: number) => { for (const d of HORIZONTAL) if ((fl[L.get(x + DX[d], y, z + DZ[d])] & 3) !== 0) return true; return false; };
+  kept.sort((p, q) => (p.x - q.x) || (p.z - q.z));
+  for (const col of kept) {
+    const bottom = col.y - col.depth; let carved = false;
+    for (let y = col.y; y >= bottom; y--) {
+      const fill = fillProv(r, col.x, y, col.z), shouldFill = fill >= 0 && y <= fillLevel;
+      if (!shouldFill && exposesLiquid(col.x, y, col.z)) break;
+      const placementBlock = shouldFill ? b.stateBlock[fill] : airBlock;
+      // sealExternalSides: a side that is not a barrier and not part of the crevasse at this height gets the surface block
+      for (const d of HORIZONTAL) {
+        const nx = col.x + DX[d], nz = col.z + DZ[d];
+        if (barrier(nx, y, nz)) continue;
+        const n = cols.get(key(nx, nz));
+        if (n && y >= n.y - n.depth && y <= n.y) continue;
+        if (b.stateBlock[L.get(nx, y, nz)] !== placementBlock) L.set(nx, y, nz, col.orig);
+      }
+      L.set(col.x, y, col.z, shouldFill ? fill : 0);
+      // sealFilledBottom
+      if (shouldFill && y === bottom && !barrier(col.x, y - 1, col.z) && b.stateBlock[L.get(col.x, y - 1, col.z)] !== placementBlock) L.set(col.x, y - 1, col.z, col.orig);
+      carved = true;
+    }
+    if (carved) { const s = surfaceProv(r, col.x, col.y, col.z); if (s >= 0) L.set(col.x, col.y, col.z, s); }
+  }
+  return true;
+};

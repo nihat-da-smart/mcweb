@@ -107,10 +107,12 @@ export class StackReader {
       case 'can_place_on': case 'can_break': r.list(() => this.blockPredicate(r)); return;
       case 'attribute_modifiers': r.list(() => { r.varInt(); r.id(); r.f64(); r.varInt(); r.varInt(); const d = r.varInt(); if (d === 2) this.comp(r); }); return;
       case 'custom_model_data': r.list(() => r.f32()); r.list(() => r.bool()); r.list(() => r.str()); r.list(() => r.i32()); return;
-      case 'tooltip_display': { r.bool(); const hidden = r.list(() => this.ids.name('data_component_type', r.varInt())); if (hidden.length) st.hidden = hidden.map((h) => 'minecraft:' + h); return; }
+      // (26.4: whether long lines wrap, then whether it has a tooltip at all)
+      case 'tooltip_display': { if (!r.bool()) st.noSplit = true; if (r.bool()) st.hideTooltip = true; const hidden = r.list(() => this.ids.name('data_component_type', r.varInt())); if (hidden.length) st.hidden = hidden.map((h) => 'minecraft:' + h); return; }
       case 'enchantment_glint_override': r.bool(); return;
       case 'food': r.varInt(); r.f32(); r.bool(); return;
-      case 'consumable': r.f32(); r.varInt(); this.sound(r); r.bool(); this.consumeEffects(r); return;
+      // (26.4: the sound may be left out)
+      case 'consumable': r.f32(); r.varInt(); r.opt(() => this.sound(r)); r.bool(); this.consumeEffects(r); return;
       case 'use_remainder': case 'sulfur_cube_content': this.template(r); return;
       case 'use_cooldown': r.f32(); r.opt(() => r.id()); return;
       case 'damage_resistant': this.holderSet(r, 'damage_type'); return;
@@ -119,8 +121,9 @@ export class StackReader {
       case 'attack_range': for (let i = 0; i < 6; i++) r.f32(); return;
       case 'equippable': {
         // (kept as the component's NBT: the slot it goes in and the equipment asset it shows as, EquipmentSlot by its id)
-        const slot = ['mainhand', 'feet', 'legs', 'chest', 'head', 'offhand', 'body', 'saddle'][r.varInt()] ?? 'mainhand'; this.sound(r);
-        const asset = r.opt(() => r.id()), overlay = r.opt(() => r.id()); r.opt(() => this.holderSet(r, 'entity_type')); for (let i = 0; i < 5; i++) r.bool(); this.sound(r);
+        // (26.4: the equip and shearing sounds may be left out)
+        const slot = ['mainhand', 'feet', 'legs', 'chest', 'head', 'offhand', 'body', 'saddle'][r.varInt()] ?? 'mainhand'; r.opt(() => this.sound(r));
+        const asset = r.opt(() => r.id()), overlay = r.opt(() => r.id()); r.opt(() => this.holderSet(r, 'entity_type')); for (let i = 0; i < 5; i++) r.bool(); r.opt(() => this.sound(r));
         if (asset !== undefined && asset !== null) extra('{slot:' + JSON.stringify(slot) + ',asset_id:' + JSON.stringify(asset) + (overlay ? ',camera_overlay:' + JSON.stringify(overlay) : '') + '}');
         return;
       }

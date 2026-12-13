@@ -8,7 +8,7 @@ const NONE = 0, TORCH = 1, WALL_TORCH = 2, REDSTONE_TORCH = 3, REDSTONE_WALL_TOR
   END_PORTAL = 15, END_GATEWAY = 16, END_ROD = 17, ANCHOR = 18, HIVE = 19, CANDLE = 20, HEART = 21, EYEBLOSSOM = 22, SCULK = 23, DRIPSTONE = 24, DRIED_GHAST = 25, SPORE = 26,
   CRYING_OBSIDIAN = 27, BUBBLE_COLUMN = 28, BRUSHABLE = 29, DEAD_BUSH = 30, DRY_GRASS = 31, SAND = 32, FALLING = 33, ENDER_CHEST = 34, ENCHANTING_TABLE = 35,
   FIREFLY_BUSH = 36, HANGING_MOSS = 37, LEVER = 38, MYCELIUM = 39, REDSTONE_ORE = 40, REDSTONE_WIRE = 41, REPEATER = 42, POTENT_SULFUR = 43, WITHER_ROSE = 44,
-  WET_SPONGE = 45;
+  WET_SPONGE = 45, ICICLE = 46, ICE = 47, ICE_CRYSTAL = 48;
 /**
  * FallingParticlesLeavesBlock: the chance a tick that a leaf falls from leaves with nothing full under them, and the leaf
  * (TintedParticleLeavesBlock: tinted_leaves in the colour of the block; azaleas: tinted_leaves of a set colour)
@@ -67,8 +67,12 @@ export class Ambient {
       else if (info.isA(name, 'CreakingHeartBlock') && b.get(s, 'creaking_heart_state') !== 'uprooted') kinds[s] = HEART;
       else if (name === 'open_eyeblossom') kinds[s] = EYEBLOSSOM;
       else if (info.isA(name, 'SculkSensorBlock') || name === 'sculk_shrieker' || name === 'sculk_catalyst') kinds[s] = SCULK;
-      // SpeleothemBlock.isFreeHangingStalactite (only pointed dripstone drips)
+      // SpeleothemBlock.isFreeHangingStalactite (pointed dripstone and, 26.4, icicles drip)
       else if (name === 'pointed_dripstone' && b.get(s, 'vertical_direction') === 'down' && b.get(s, 'thickness') === 'tip' && b.get(s, 'waterlogged') === 'false') kinds[s] = DRIPSTONE;
+      else if (name === 'icicle' && b.get(s, 'vertical_direction') === 'down' && b.get(s, 'thickness') === 'tip' && b.get(s, 'waterlogged') === 'false') kinds[s] = ICICLE;
+      // IceBlock.animateTick and IceCrystalBlock.animateTick (26.4): their ambient sounds
+      else if (info.isA(name, 'IceBlock')) kinds[s] = ICE;
+      else if (info.isA(name, 'IceCrystalBlock')) kinds[s] = ICE_CRYSTAL;
       else if (name === 'dried_ghast') kinds[s] = DRIED_GHAST;
       else if (name === 'spore_blossom') kinds[s] = SPORE;
       else if (name === 'crying_obsidian') kinds[s] = CRYING_OBSIDIAN;
@@ -157,19 +161,26 @@ export class Ambient {
       }
       return air(w.getState(cx, surface + 1, cz)) && !!t[w.getState(cx, surface, cz)];
     };
-    let found = 0, checked = 0;
-    for (const [dx, dz] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
-      if (column(x + dx * 8, y, z + dz * 8) && found++ >= 3) return true;
-      checked++;
-      if (4 - checked + found < 3) return false;
-    }
+    // (26.4: BlockMatcher.atLeastMatched(3), three of the four places eight blocks away)
+    let found = 0;
+    for (const [dx, dz] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) if (column(x + dx * 8, y, z + dz * 8) && ++found >= 3) return true;
     return false;
+  }
+  /**
+   * AmbientIceBlockSoundsPlayer.shouldPlayAmbientIceSound: water under the block, air over it, and every block along the four
+   * rays of eight from it of triggers_ambient_ice_block_sounds (ice)
+   */
+  private iceField(x: number, y: number, z: number): boolean {
+    const g = this.game, w = g.world, b = g.blocks, t = g.sim.rules.tag('triggers_ambient_ice_block_sounds');
+    if (b.name(w.getState(x, y - 1, z)) !== 'water' || !(g.info.flags[w.getState(x, y + 1, z)] & F.AIR)) return false;
+    for (const [dx, dz] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) for (let d = 1; d <= 8; d++) if (!t[w.getState(x + dx * d, y, z + dz * d)]) return false;
+    return true;
   }
   private partsEnv: unknown = null; private partsByBiome = new Map<number, { type: string; p: number }[]>();
   /** the visual/ambient_particles of the biome a block is in, kept per biome */
   private particlesAt(x: number, y: number, z: number): { type: string; p: number }[] {
     const g = this.game; if (this.partsEnv !== g.env) { this.partsEnv = g.env; this.partsByBiome.clear(); }
-    const b = g.world.biomeQuart(x >> 2, y >> 2, z >> 2); let l = this.partsByBiome.get(b);
+    const b = g.biomeIndexAt(x, y, z); let l = this.partsByBiome.get(b);
     if (!l) {
       const v = (g.env.point('visual/ambient_particles', b) ?? []) as { particle: { type: string } | string; probability: number }[];
       l = v.map((e) => ({ type: String(typeof e.particle === 'string' ? e.particle : e.particle.type).replace('minecraft:', ''), p: Math.fround(e.probability) }));
@@ -239,6 +250,19 @@ export class Ambient {
         if (fa && (v < 0.02 || fa.fluid === 1 || fa.fluid === 2)) g.dripstoneDrip(x, y, z, s, fa);
         break;
       }
+      // IcicleBlock.animateTick (26.4): a free hanging icicle now and then sheds a speck of snow (falling_dust of snow) from
+      // its tip
+      case ICICLE: {
+        if (Math.fround(R()) > 0.02) break;
+        const o = g.info.flags[s] & F.OFFSET ? g.info.offset(b.name(s), x, z) : [0, 0, 0], c = this.dustColor(b.id('snow'));
+        fx.spawn('falling_dust', x + 0.5 + o[0], y + 0.3125 - 0.0625, z + 0.5 + o[2], 0, 0, 0, [((c >> 16) & 255) / 255, ((c >> 8) & 255) / 255, (c & 255) / 255]);
+        break;
+      }
+      // AmbientIceBlockSoundsPlayer (26.4): ice over water and under air, in a field of ice eight blocks every way, creaks
+      // once in a long while
+      case ICE: if (Math.floor(R() * 10000) === 0 && this.iceField(x, y, z)) g.sounds.play('block.ice.ambient', 1, 1, [x, y, z], 'ambient'); break;
+      // AmbientIceCrystalBlockSoundsPlayer (26.4): an ice crystal on packed ice chimes now and then
+      case ICE_CRYSTAL: if (Math.floor(R() * 250) === 0 && g.sim.rules.tag('triggers_ambient_ice_crystal_sounds')[g.world.getState(x, y - 1, z)]) g.sounds.play('block.ice_crystal.ambient', 1, 1, [x, y, z], 'ambient'); break;
       case ANCHOR: {
         // RespawnAnchorBlock.animateTick: now and then its hum, and a rising speck of the portal's purple over it
         if (Math.floor(R() * 100) === 0) g.sounds.play('block.respawn_anchor.ambient', 1, 1, [x + 0.5, y + 0.5, z + 0.5]);
@@ -367,11 +391,11 @@ export class Ambient {
       case BUBBLE_COLUMN: {
         const f = Math.fround;
         if (b.get(s, 'drag') === 'true') {
-          fx.spawn('current_down', x + 0.5, y + 0.8, z, 0, 0, 0, undefined, 1, ALWAYS_SHOW);
+          fx.spawn('current_down', x + 0.5, y + 0.8, z, 0, 0, 0, undefined, 0.5, ALWAYS_SHOW);
           if (Math.floor(R() * 200) === 0) g.sounds.play('block.bubble_column.whirlpool_ambient', f(0.2 + f(R()) * 0.2), f(0.9 + f(R()) * 0.15), [x, y, z]);
         } else {
-          fx.spawn('bubble_column_up', x + 0.5, y, z + 0.5, 0, 0.04, 0, undefined, 1, ALWAYS_SHOW);
-          fx.spawn('bubble_column_up', x + f(R()), y + f(R()), z + f(R()), 0, 0.04, 0, undefined, 1, ALWAYS_SHOW);
+          fx.spawn('bubble_column_up', x + 0.5, y, z + 0.5, 0, 0.04, 0, undefined, 0.5, ALWAYS_SHOW);
+          fx.spawn('bubble_column_up', x + f(R()), y + f(R()), z + f(R()), 0, 0.04, 0, undefined, 0.5, ALWAYS_SHOW);
           if (Math.floor(R() * 200) === 0) g.sounds.play('block.bubble_column.upwards_ambient', f(0.2 + f(R()) * 0.2), f(0.9 + f(R()) * 0.15), [x, y, z]);
         }
         break;
@@ -412,7 +436,7 @@ export class Ambient {
       // FireflyBushBlock.animateTick: at night now and then its sound where it is open to the sky; fireflies about it in the dark
       case FIREFLY_BUSH: {
         const w = g.world;
-        if (Math.floor(R() * 30) === 0 && g.env.point('audio/firefly_bush_sounds', w.biomeQuart(x >> 2, y >> 2, z >> 2), g.dayTime) && g.mobs.heightNoLeavesAt(x, z) <= y) g.sounds.play('block.firefly_bush.idle', 1, 1, [x + 0.5, y + 0.5, z + 0.5]);
+        if (Math.floor(R() * 30) === 0 && g.env.point('audio/firefly_bush_sounds', g.biomeIndexAt(x, y, z), g.dayTime) && g.mobs.heightNoLeavesAt(x, z) <= y) g.sounds.play('block.firefly_bush.idle', 1, 1, [x + 0.5, y + 0.5, z + 0.5]);
         const l = w.getLight(x, y, z), raw = l < 0 ? 15 : Math.max(l & 15, (l >> 4) - g.skyDarken());
         if (raw <= 13 && R() <= 0.7) fx.spawn('firefly', x + R() * 10 - 5, y + R() * 5, z + R() * 10 - 5);
         break;

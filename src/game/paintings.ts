@@ -83,7 +83,8 @@ export class Paintings {
     if (p.removed) return;
     p.removed = true;
     const g = this.g, c = this.center(p);
-    if (died) g.vibes.post('entity_die', c[0], c[1], c[2], by === 'player' ? g.mobs.player : null);
+    // (26.4: GameEvent.ENTITY_DIE from the painting itself; whoever broke it is behind it, getLastDamagingEntity)
+    if (died) g.vibes.post('entity_die', c[0], c[1], c[2], { thing: 'attached', owner: by === 'player' ? g.mobs.player : null });
     if (!g.rules.entityDrops) return;
     g.sounds.play('entity.painting.break', 1, 1, c);
     if (by === 'player' && g.survival.creative) return;

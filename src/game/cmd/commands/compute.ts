@@ -28,13 +28,13 @@ export function computeValue(c: Cmd, kind: ContextKind, int: boolean): number {
   const { def } = providerOf(c);
   try { return c.g.advancements.compute(def, int, contextOf(c, kind)); } catch (e) { if (e instanceof ArithmeticError) return 0; throw e; }
 }
-const invalid = (c: Cmd, id: string | null, what: string) => (id ? c.fail('command.compute.result.named.invalid', id, what) : c.fail('command.compute.result.unnamed.invalid', what));
+const invalid = (c: Cmd, id: string | null, what: string) => (id ? c.fail('commands.compute.result.named.invalid', id, what) : c.fail('commands.compute.result.unnamed.invalid', what));
 for (const [kind, path] of CONTEXT_PATHS) {
   command(`compute ${path} integer provider`, (c) => {
     const { def, id } = providerOf(c);
     let v: number;
     try { v = c.g.advancements.compute(def, true, contextOf(c, kind)); } catch (e) { if (e instanceof ArithmeticError) throw invalid(c, id, e.message); throw e; }
-    c.src.sendSuccess(() => (id ? c.tr('command.compute.result.named.exact', id, v) : c.tr('command.compute.result.unnamed.exact', v)), false);
+    c.src.sendSuccess(() => (id ? c.tr('commands.compute.result.named.exact', id, v) : c.tr('commands.compute.result.unnamed.exact', v)), false);
     return v;
   });
   // (a float: floored after the scale; told as it was when that changed it)
@@ -43,8 +43,8 @@ for (const [kind, path] of CONTEXT_PATHS) {
     const v = c.g.advancements.compute(def, false, contextOf(c, kind));
     if (!Number.isFinite(v)) throw invalid(c, id, Number.isNaN(v) ? 'NaN' : v > 0 ? 'Infinity' : '-Infinity');
     const r = Math.floor(Math.fround(v * scale));
-    if (r === v) c.src.sendSuccess(() => (id ? c.tr('command.compute.result.named.exact', id, r) : c.tr('command.compute.result.unnamed.exact', r)), false);
-    else c.src.sendSuccess(() => (id ? c.tr('command.compute.result.named.rounded', id, javaFloat(v), r) : c.tr('command.compute.result.unnamed.rounded', javaFloat(v), r)), false);
+    if (r === v) c.src.sendSuccess(() => (id ? c.tr('commands.compute.result.named.exact', id, r) : c.tr('commands.compute.result.unnamed.exact', r)), false);
+    else c.src.sendSuccess(() => (id ? c.tr('commands.compute.result.named.rounded', id, javaFloat(v), r) : c.tr('commands.compute.result.unnamed.rounded', javaFloat(v), r)), false);
     return r;
   };
   command(`compute ${path} float provider`, (c) => float(c, 1));

@@ -48,32 +48,42 @@ export class ItemUse {
     return -1;
   }
   /** BlockTransformer.transformBlock: hoes till, shovels flatten, axes strip, scrape and take wax off */
-  private transform(kind: string, h: Hit): boolean {
+  private transform(kind: string, h: Hit): boolean { return this.transformAt(kind, h.x, h.y, h.z, h.face, null) !== false; }
+  /**
+   * BlockTransformer.transformBlock at a block, by the player (`stack` null: the item in hand) or (26.4) by a dispenser with
+   * that stack (UseOnContext.nonPlayer): false when no transform applies, else the stack as it is after (used up or worn)
+   */
+  transformAt(kind: string, x: number, y: number, z: number, face: number, stack: ItemStack | null): ItemStack | null | false {
     const g = this.game, sv = g.survival, list = sv.gameData.transformers?.[short(kind)]; if (!list) return false;
+    const byPlayer = !stack, who = byPlayer ? g.mobs.player : null;
     for (const t of list) {
-      if ((t.disallowed_faces ?? []).includes(FACE[h.face])) continue;
-      let ns = this.provide(t.block_state_provider, h.x, h.y, h.z); if (ns < 0) continue;
-      const old = g.world.getState(h.x, h.y, h.z);
-      if (t.update_from_neighbors !== false) { const u = g.sim.shapes.fromNeighbours(ns, h.x, h.y, h.z, g.sim, g.sim, g.sim.random); ns = u; }
+      if ((t.disallowed_faces ?? []).includes(FACE[face])) continue;
+      let ns = this.provide(t.block_state_provider, x, y, z); if (ns < 0) continue;
+      const old = g.world.getState(x, y, z);
+      if (t.update_from_neighbors !== false) { const u = g.sim.shapes.fromNeighbours(ns, x, y, z, g.sim, g.sim, g.sim.random); ns = u; }
+      const item = byPlayer ? sv.inv.held! : stack!;
       // ITEM_USED_ON_BLOCK while the block is still what it was (the axe on lit copper, wax taken off)
-      g.advancements.usedOnLocation('item_used_on_block', h.x, h.y, h.z, sv.inv.held);
-      if (t.loot) for (const s of sv.loot.table(t.loot, { state: old, x: h.x, y: h.y, z: h.z, tool: sv.inv.held, entity: true })) {
-        if (t.drop_strategy === 'clicked_face') sv.entities.popResourceFromFace(h.x, h.y, h.z, h.face, s); else sv.entities.popResource(h.x, h.y, h.z, s);
+      if (byPlayer) g.advancements.usedOnLocation('item_used_on_block', x, y, z, item);
+      if (t.loot) for (const s of sv.loot.table(t.loot, { state: old, x, y, z, tool: item, entity: byPlayer })) {
+        if (t.drop_strategy === 'clicked_face') sv.entities.popResourceFromFace(x, y, z, face, s); else sv.entities.popResource(x, y, z, s);
       }
-      const held = sv.inv.held!;
-      if (sv.items.maxStack(held.id) > 1) { if (t.consume_on_use) sv.consumeHeld(); } else sv.damageHeld(t.item_damage_per_use ?? 0);
-      g.sim.setBlock(h.x, h.y, h.z, ns, 11);
-      if (t.sound) g.sounds.play(short(t.sound), 1, 1, [h.x + 0.5, h.y + 0.5, h.z + 0.5]);
+      // (a stackable item is used up, unless consume_on_use is off; anything else wears by item_damage_per_use)
+      let after: ItemStack | null = item;
+      if (sv.items.maxStack(item.id) > 1) { if (t.consume_on_use !== false) { if (byPlayer) sv.consumeHeld(); else if (--item.count <= 0) after = null; } }
+      else if (byPlayer) sv.damageHeld(t.item_damage_per_use ?? 0);
+      else if ((t.item_damage_per_use ?? 0) > 0 && sv.items.damageable(item)) { const dmg = (item.damage ?? 0) + t.item_damage_per_use; item.damage = dmg; if (dmg >= sv.items.maxDamage(item.id)) after = null; }
+      g.sim.setBlock(x, y, z, ns, 11);
+      if (t.sound) g.sounds.play(short(t.sound), 1, 1, [x + 0.5, y + 0.5, z + 0.5]);
       // BlockTransformer.TransformParticle.send: level event 3005 (scraped), 3003 (wax on) or 3004 (wax off) at the block
       const pe = t.particle === 'scrape' ? 3005 : t.particle === 'wax_on' ? 3003 : t.particle === 'wax_off' ? 3004 : 0;
-      if (pe) g.sim.event(pe, h.x, h.y, h.z);
-      g.vibes.atBlock('block_change', h.x, h.y, h.z, g.mobs.player, ns);
+      if (pe) g.sim.event(pe, x, y, z);
+      g.vibes.atBlock('block_change', x, y, z, who, ns);
       // (a double copper chest: the other half changes with it)
       if (t.transform_type === 'copper_chest' && g.info.isA(g.blocks.name(old), 'CopperChestBlock') && g.blocks.get(old, 'type') !== 'single') {
-        const o = this.otherChestHalf(h.x, h.y, h.z, old);
-        if (o) { g.vibes.atBlock('block_change', o[0], o[1], o[2], g.mobs.player, g.world.getState(o[0], o[1], o[2])); if (pe) g.sim.event(pe, o[0], o[1], o[2]); }
+        const o = this.otherChestHalf(x, y, z, old);
+        if (o) { g.vibes.atBlock('block_change', o[0], o[1], o[2], who, g.world.getState(o[0], o[1], o[2])); if (pe) g.sim.event(pe, o[0], o[1], o[2]); }
       }
-      return true;
+      return after;
     }
     return false;
   }
@@ -136,9 +146,13 @@ export class ItemUse {
     g.vibes.post('fluid_pickup', x + 0.5, y + 0.5, z + 0.5, (g.sim.actor ?? null) as GSource | null);
     return lava ? 'lava_bucket' : 'water_bucket';
   }
-  /** BucketItem.emptyContents where water evaporates (the Nether): a hiss and a puff of smoke instead of water */
-  private evaporate(x: number, y: number, z: number): boolean {
-    const g = this.game; if (!g.sim.waterEvaporates) return false;
+  /**
+   * BucketItem.emptyContents where water evaporates (the Nether): a hiss and a puff of smoke instead of water; null where
+   * water does not evaporate, false (26.4: Level.isInValidBounds) above or below the world, where the bucket stays full
+   */
+  private evaporate(x: number, y: number, z: number): boolean | null {
+    const g = this.game; if (!g.sim.waterEvaporates) return null;
+    if (y < g.world.minY || y >= g.world.buildTop || Math.abs(x) >= 30000000 || Math.abs(z) >= 30000000) return false;
     g.sounds.play('block.fire.extinguish', 0.5, 2.6 + (Math.random() - Math.random()) * 0.8, [x + 0.5, y + 0.5, z + 0.5]);
     for (let i = 0; i < 8; i++) g.effects.spawn('large_smoke', x + Math.random(), y + Math.random(), z + Math.random());
     return true;
@@ -149,7 +163,7 @@ export class ItemUse {
     const air = (info.flags[s] & F.AIR) !== 0, replace = (info.flags[s] & F.REPLACEABLE) !== 0 || !(info.flags[s] & F.SOLID);
     const container = fluid === 1 && b.hasProp(s, 'waterlogged') && b.get(s, 'waterlogged') === 'false' && !(info.isA(b.name(s), 'SlabBlock') && b.get(s, 'type') === 'double');
     if (!(air || replace || container)) return false;
-    if (fluid === 1 && this.evaporate(x, y, z)) return true;
+    const ev = fluid === 1 ? this.evaporate(x, y, z) : null; if (ev !== null) return ev;
     if (container) this.waterlog(x, y, z, s);
     else {
       if (replace && !air && !(info.flags[s] & F.LIQUID)) sim.destroyBlock(x, y, z, true);
@@ -277,11 +291,14 @@ export class ItemUse {
     if (held.id === 'potion' && held.potion === 'water' && h.face !== 0 && (g.worldgen.blockTags['minecraft:convertible_to_mud'] ?? []).includes('minecraft:' + g.blocks.name(h.state))) {
       const at: [number, number, number] = [h.x + 0.5, h.y + 0.5, h.z + 0.5];
       g.sounds.play('entity.generic.splash', 1, 1, at);
-      this.fillResult({ id: 'glass_bottle', count: 1 });
-      // ServerLevel.sendParticles with a speed of 1: each drop gets a random push (which a splash ignores when it goes up)
-      const gs = () => { let u = 0, v = 0; while (u === 0) u = Math.random(); while (v === 0) v = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
-      for (let i = 0; i < 5; i++) g.effects.spawn('splash', h.x + Math.random(), h.y + 1, h.z + Math.random(), gs(), gs(), gs());
+      // (26.4: ItemStack.consume, the glass bottle its use_remainder; nothing used up, nor given, in creative)
+      if (!g.survival.creative) this.fillResult({ id: 'glass_bottle', count: 1 });
+      // ServerLevel.sendParticles with a speed of 1: each drop gets a random push (which a splash ignores when it goes up); where
+      // they come from is the level's random
+      const gs = () => { let u = 0, v = 0; while (u === 0) u = Math.random(); while (v === 0) v = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); }, R = g.sim.random;
+      for (let i = 0; i < 5; i++) { const px = h.x + R.nextDouble(), pz = h.z + R.nextDouble(); g.effects.spawn('splash', px, h.y + 1, pz, gs(), gs(), gs()); }
       g.sounds.play('item.bottle.empty', 1, 1, at);
+      g.vibes.atBlock('fluid_place', h.x, h.y, h.z);
       g.sim.setBlock(h.x, h.y, h.z, g.blocks.id('mud'), 3);
       return 1;
     }
@@ -325,10 +342,7 @@ export class ItemUse {
   private ignite(h: Hit, id: string): number {
     const g = this.game, sv = g.survival, b = g.blocks, sim = g.sim, steel = id === 'flint_and_steel', name = b.name(h.state);
     if (sv.mode === 'adventure') return 0;
-    const sound = (x: number, y: number, z: number) => {
-      if (steel) g.sounds.play('item.flintandsteel.use', 1, Math.random() * 0.4 + 0.8, [x + 0.5, y + 0.5, z + 0.5]);
-      else g.sounds.play('item.firecharge.use', 1, (Math.random() - Math.random()) * 0.2 + 1, [x + 0.5, y + 0.5, z + 0.5]);
-    };
+    const sound = (x: number, y: number, z: number) => this.igniteSound(steel, x, y, z);
     const used = () => { if (steel) sv.damageHeld(1); else sv.consumeHeld(); return 1; };
     // CampfireBlock.canLight, CandleBlock.canLight and CandleCakeBlock.canLight
     if ((g.info.isA(name, 'CampfireBlock') || g.info.isA(name, 'AbstractCandleBlock')) && b.get(h.state, 'lit') === 'false' && b.get(h.state, 'waterlogged') !== 'true') {
@@ -340,9 +354,19 @@ export class ItemUse {
     // UseOnContext.getHorizontalDirection: a portal frame next to the spot is filled across the way the player faces
     const facing = [3, 4, 2, 5][Math.floor(g.player.yaw / 90 + 0.5) & 3];
     if (!sim.fire.canBePlacedAt(x, y, z, facing)) return 0;
-    sound(x, y, z); sim.fire.place(x, y, z, steel ? 11 : 3);
+    // (the steel's sound once the fire is set, the charge's before)
+    if (steel) { sim.fire.place(x, y, z, 11); sound(x, y, z); } else { sound(x, y, z); sim.fire.place(x, y, z, 3); }
     g.vibes.atBlock('block_place', x, y, z, g.mobs.player);
     return used();
+  }
+  /**
+   * FlintAndSteelItem.playSound (in the player's sound category) and FireChargeItem.playSound (in the blocks'), at the middle
+   * of a block, pitched with the level's random
+   */
+  igniteSound(steel: boolean, x: number, y: number, z: number) {
+    const g = this.game, R = g.sim.random, at: [number, number, number] = [x + 0.5, y + 0.5, z + 0.5];
+    if (steel) g.sounds.play('item.flintandsteel.use', 1, Math.fround(R.nextFloat() * 0.4 + 0.8), at, 'player');
+    else g.sounds.play('item.firecharge.use', 1, Math.fround(Math.fround(R.nextFloat() - R.nextFloat()) * 0.2 + 1), at, 'block');
   }
   /** SpawnEggItem.getType: the mob a spawn egg holds (the id of its entity_data component) */
   eggType(held: ItemStack): string | null {
@@ -602,7 +626,8 @@ export class ItemUse {
       const s = at(x, y, z), air = (info.flags[s] & F.AIR) !== 0, replace = (info.flags[s] & F.REPLACEABLE) !== 0 || !(info.flags[s] & F.SOLID);
       const container = fluid === 1 && b.hasProp(s, 'waterlogged') && b.get(s, 'waterlogged') === 'false' && !(info.isA(b.name(s), 'SlabBlock') && b.get(s, 'type') === 'double');
       if (!(air || ((replace || container) && (!g.input.shift || !direct)))) return direct ? pour(h.x + DX[h.face], h.y + DY[h.face], h.z + DZ[h.face], false) : false;
-      if (fluid === 1 && this.evaporate(x, y, z)) { pouredAt = [x, y, z]; return true; }
+      const ev = fluid === 1 ? this.evaporate(x, y, z) : null;
+      if (ev !== null) { if (ev) pouredAt = [x, y, z]; return ev; }
       if (container) this.waterlog(x, y, z, s);
       else {
         if (replace && !air && !(info.flags[s] & F.LIQUID)) sim.destroyBlock(x, y, z, true);

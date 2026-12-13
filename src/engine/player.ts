@@ -6,6 +6,7 @@ import { sinT, cosT } from '../gen/num';
 import { limitPistonMovement } from '../game/pistonpush';
 import { meetsSweep } from '../game/mobs/physics';
 import { borderBoxes } from '../game/worldborder';
+import { movesTouch, recordMove, finalMoves } from '../shared/fall';
 export interface Level { getState(x: number, y: number, z: number): number; isLoaded(x: number, z: number): boolean; }
 export interface Input { forward: boolean; backward: boolean; left: boolean; right: boolean; jump: boolean; shift: boolean; sprint: boolean; }
 const f = Math.fround;
@@ -15,14 +16,17 @@ const POSE = { stand: { h: f(1.8), eye: f(1.62) }, crouch: { h: f(1.5), eye: f(1
 const GRAVITY = 0.08, JUMP = f(0.42), STEP = f(0.6), WALK = f(0.1), FLY = f(0.05), SNEAK = 0.3;
 const EPS = 1.0e-7;
 type Box = [number, number, number, number, number, number];
-
 export class Player {
   x = 0; y = 80; z = 0; ox = 0; oy = 80; oz = 0;
   vx = 0; vy = 0; vz = 0;
   yaw = 0; pitch = 0;
   onGround = false; horizontalCollision = false; minorCollision = false; verticalCollision = false;
   flying = false; mayFly = true; hungry = false; usingItem = false; sprinting = false; crouching = false; swimming = false; noClip = false;
-  inWater = false; inLava = false; eyeInWater = false; wasEyeInWater = false; waterHeight = 0; lavaHeight = 0; waterVisionTime = 0;
+  inWater = false; inLava = false; eyeInWater = false; eyeInLava = false; waterHeight = 0; lavaHeight = 0; waterVisionTime = 0;
+  /** Player.updateIsUnderwater: whether the eyes were in water as the last tick left them (read at the start of the tick) */
+  wasEyeInWater = false;
+  /** the dimension's gameplay/fast_lava: lava pushes harder (LavaFluid.getFlowScale), set by the game */
+  fastLava = false;
   pose: keyof typeof POSE = 'stand'; eyeHeight = POSE.stand.eye as number; eyeHeightO = POSE.stand.eye as number;
   fallDistance = 0; private jumpDelay = 0; private jumpTrigger = 0; private sprintTrigger = 0; private jumping = false;
   /** the movement input (LivingEntity.xxa and zza: left and forward), also what a mount reads from its rider */
@@ -46,11 +50,22 @@ export class Player {
   /** the player touched the ground after falling this far, onto this block state (Entity.checkFallDamage), with the shift key down or not */
   onLand: ((fallDistance: number, state: number, shift: boolean) => void) | null = null;
   /** Entity.doWaterSplashEffect: the player went into water (not on its first tick) */
-  onSplash: (() => void) | null = null;
+  onSplash: ((surface: number) => void) | null = null;
   /** Entity.restituteMovementAfterCollisions: a bounce off the block (effect) with the block under the player at (x, y, z) */
   onBounce: ((effect: number, x: number, y: number, z: number) => void) | null = null;
   /** Entity.firstTick: no splash on the tick the player comes into the world */
   firstTick = true; private wasTouchingWater = false;
+  private fallResetting: Uint8Array;
+  /**
+   * ServerPlayer.isFallDamageResettingPortal (26.4): an end portal, an end gateway, or a nether portal when its default delay
+   * is 0 ends the player's fall as soon as the player meets it (fallDamageResettingHack and onInsideBlock); set by the game
+   */
+  portalEndsFall: (s: number) => boolean = () => false;
+  /**
+   * Entity.movementThisTick: each move of the tick as from, to and the movement asked for (which orders the axes that
+   * checkInsideBlocks steps along), nine numbers a move
+   */
+  private moves: number[] = [];
   private noBounce: Uint8Array;
   onJump: (() => void) | null = null;
   /** the movement keys as they were read in the last tick (KeyboardInput.keyPresses) */
@@ -91,6 +106,7 @@ export class Player {
     this.fences = fence;
     this.insideStep = blocks.stateSet(tags['minecraft:inside_step_sound_blocks'] ?? []);
     this.noBounce = blocks.stateSet(tags['minecraft:suppresses_bounce'] ?? []);
+    this.fallResetting = blocks.stateSet(tags['minecraft:fall_damage_resetting'] ?? []);
     this.waterId = blocks.block('water'); this.bubble = blocks.has('bubble_column') ? blocks.block('bubble_column') : -1;
     this.powderSnow = blocks.has('powder_snow') ? blocks.id('powder_snow') : -1;
   }
@@ -134,13 +150,13 @@ export class Player {
     if (inp) this.keys = { ...inp };
     this.refreshScale(); this.pose = 'stand'; this.eyeHeight += (this.poseEye('stand') - this.eyeHeight) * 0.5;
     const wasSprinting = this.sprinting;
-    this.onGround = false; this.fallDistance = 0; this.sprinting = false; this.crouching = false; this.swimming = false;
+    this.onGround = false; this.fallDistance = 0; this.sprinting = false; this.crouching = false; this.swimming = false; this.moves.length = 0;
     // LocalPlayer.aiStep: on a mount that can sprint (a camel) the sprint key starts a sprint that lasts while going forwards
     if (mountSprints && this.keys.forward && !this.keys.backward && (wasSprinting || this.keys.sprint)) this.sprinting = true;
     this.fovMod += ((this.scoping() ? 0.1 : 1) - this.fovMod) * 0.5;
     // AbstractClientPlayer.aiStep then rideTick: the bob eases off as ever (nothing under the feet), then is reset (resetBob)
     this.bobO = f(this.bob * f(0.6)); this.bob = 0;
-    this.updateFluids();
+    this.wasEyeInWater = this.eyeInWater; this.updateFluids();
     this.firstTick = false;
   }
   setPos(x: number, y: number, z: number) { this.x = this.ox = x; this.y = this.oy = y; this.z = this.oz = z; this.vx = this.vy = this.vz = 0; }
@@ -237,12 +253,16 @@ export class Player {
     amount = limitPistonMovement(this, axis, amount, gameTime); if (amount === 0) return;
     const mv: [number, number, number] = [0, 0, 0]; mv[axis] = amount;
     const m = this.collide(mv[0], mv[1], mv[2]);
+    const fx = this.x, fy = this.y, fz = this.z;
     this.x += m[0]; this.y += m[1]; this.z += m[2];
     const vertical = m[1] !== mv[1];
     this.onGround = vertical && mv[1] < 0;
     if (axis === 0 && m[0] !== mv[0]) this.vx = 0;
     if (axis === 2 && m[2] !== mv[2]) this.vz = 0;
     if (vertical) this.vy = 0;
+    // PistonMovingBlockEntity.moveCollidedEntities: Entity.applyEffectsFromBlocks(previousPos, position) at once (the fall
+    // of the push counts now, and a push onto the ground is a landing)
+    this.applyFall(false, [fx, fy, fz, this.x, this.y, this.z, NaN, NaN, NaN]);
   }
   setVel(axis: number, v: number) { if (axis === 0) this.vx = v; else if (axis === 1) this.vy = v; else this.vz = v; }
   /** Entity.move(MoverType.SELF) from outside the tick (a riptide lifting the player off the ground) */
@@ -250,6 +270,7 @@ export class Player {
   /** Entity.move(MoverType.SHULKER): a shulker's lid shoves the player, as far as the blocks let it */
   moveBy(dx: number, dy: number, dz: number) {
     const m = this.collide(dx, dy, dz);
+    this.recordMove(this.x, this.y, this.z, this.x + m[0], this.y + m[1], this.z + m[2], dx, dy, dz);
     this.x += m[0]; this.y += m[1]; this.z += m[2];
     if (m[1] !== dy) { this.onGround = dy < 0; this.vy = 0; }
     this.walkDist = f(this.walkDist + f(f(Math.sqrt(f(f(f(m[0]) * f(m[0])) + f(f(m[2]) * f(m[2]))))) * f(0.6)));
@@ -341,7 +362,7 @@ export class Player {
     if (this.stuck) { dx *= this.stuck[0]; dy *= this.stuck[1]; dz *= this.stuck[2]; this.stuck = null; this.vx = this.vy = this.vz = 0; }
     [dx, dy, dz] = this.backOffFromEdge(dx, dy, dz, shift);
     const m = this.collide(dx, dy, dz), len = m[0] * m[0] + m[1] * m[1] + m[2] * m[2];
-    if (len > 1.0e-7 || dx * dx + dy * dy + dz * dz - len < 1.0e-7) { this.x += m[0]; this.y += m[1]; this.z += m[2]; }
+    if (len > 1.0e-7 || dx * dx + dy * dy + dz * dz - len < 1.0e-7) { this.recordMove(this.x, this.y, this.z, this.x + m[0], this.y + m[1], this.z + m[2], dx, dy, dz); this.x += m[0]; this.y += m[1]; this.z += m[2]; }
     const xc = Math.abs(dx - m[0]) >= 1.0e-5, zc = Math.abs(dz - m[2]) >= 1.0e-5;
     this.horizontalCollision = xc || zc;
     this.verticalCollision = dy !== m[1];
@@ -353,12 +374,7 @@ export class Player {
       const yr = this.yaw * DEG, s = sinT(yr), c = cosT(yr), gx = this.xxa * c - this.zza * s, gz = this.zza * c + this.xxa * s, al = gx * gx + gz * gz, ml = m[0] * m[0] + m[2] * m[2];
       this.minorCollision = !(al < 1.0e-5 || ml < 1.0e-5) && Math.acos((gx * m[0] + gz * m[2]) / Math.sqrt(al * ml)) < 0.13962634;
     } else this.minorCollision = false;
-    // fall distance (LivingEntity.checkFallDamage: whether it is in water now, which ends a fall, comes first)
-    if (!this.inWater) this.updateFluids(false);
-    // (the fall of this tick counts before the landing, as a float: Entity.checkFallDamage)
-    if (!this.inWater && m[1] < 0) this.fallDistance -= Math.fround(m[1]);
-    if (this.onGround) { if (this.fallDistance > 0 && this.onLand) this.onLand(this.fallDistance, this.level.getState(Math.floor(this.x), Math.floor(this.y - 0.2), Math.floor(this.z)), shift); this.fallDistance = 0; this.lastClimbable = null; }
-    else if (this.inWater) this.fallDistance = 0;
+    // (26.4: the fall is counted with the effects of the blocks, at the end of the tick: applyFall)
     if (xc) this.vx = 0; if (zc) this.vz = 0;
     if (this.verticalCollision) {
       // Entity.restituteMovementAfterCollisions: a slime block, a bed or a shelf mushroom throws a fall back up by its
@@ -439,6 +455,30 @@ export class Player {
     this.vx += sx * c - sz * s; this.vy += sy; this.vz += sz * c + sx * s;
   }
 
+  private recordMove(fx: number, fy: number, fz: number, tx: number, ty: number, tz: number, wx: number, wy: number, wz: number) { recordMove(this.moves, fx, fy, fz, tx, ty, tz, wx, wy, wz); }
+  /**
+   * Entity.applyEffectsFromBlocks, the part about falls (26.4): along each move of the tick (an axis at a time, the order set
+   * by the movement asked for, as checkInsideBlocks steps), feet that pass through a block of fall_damage_resetting end
+   * the fall, and fluid touched on the way counts (EntityFluidInteraction.visitedFluidDuringMovement); then the tick's
+   * fall is added (updateFallDistanceAndCheckFallDamage), a fluid scales it (water touched or around ends it, lava around
+   * halves it: getFallDistanceMultiplier), and on the ground the player lands (Entity and LivingEntity.checkFallDamage).
+   * With no moves recorded the tick's whole change of position is the move
+   */
+  applyFall(shift: boolean, moves?: number[]) {
+    // (Entity.isAffectedByBlocks: not what passes through blocks)
+    if (this.noClip) { if (!moves) this.moves.length = 0; return; }
+    const list = moves ?? finalMoves(this.moves, this.ox, this.oy, this.oz, this.x, this.y, this.z);
+    const r = movesTouch(list, (x, y, z) => this.box(x, y, z), (x, y, z) => this.level.getState(x, y, z), this.info.fluid, (x, y, z) => this.fluidHeightAt(x, y, z, 1), (st) => this.fallResetting[st] === 1, () => { this.fallDistance = 0; }, this.portalEndsFall);
+    const touchedWater = r.water, dy = r.dy;
+    if (!moves) this.moves.length = 0;
+    if (dy < 0) this.fallDistance -= dy;
+    const mult = touchedWater || this.waterHeight > 0 ? 0 : this.lavaHeight > 0 ? 0.5 : 1;
+    this.fallDistance *= mult;
+    if (this.onGround) {
+      if (this.fallDistance > 0 && this.onLand) this.onLand(this.fallDistance, this.level.getState(Math.floor(this.x), Math.floor(this.y - 0.2), Math.floor(this.z)), shift);
+      this.fallDistance = 0; this.lastClimbable = null;
+    }
+  }
   // ---------------- fluids
   fluidHeightAt(x: number, y: number, z: number, kind: number): number {
     const s = this.level.getState(x, y, z), fl = this.info.fluid[s];
@@ -446,44 +486,62 @@ export class Player {
     const above = this.info.fluid[this.level.getState(x, y + 1, z)];
     return (above & 3) === kind ? 1 : (fl >> 4) / 9;
   }
-  /** Entity.updateFluidInteraction (and, with `eyes`, updateFluidOnEyes) */
   /** Entity.getFluidInteractionBox of a passenger: the vehicle cuts it (a boat: only what is above it is in the water), or null */
   fluidBox: ((q: Box) => Box | null) | null = null;
-  private updateFluids(eyes = true) {
+  /**
+   * Entity.updateFluidInteraction (EntityFluidInteraction.update, 26.4): over the box (a hair inside) each fluid keeps how
+   * high it reaches above the feet and whether the eyes are in it (the column of the eyes, up to the height the camera sees:
+   * a source under a solid face fills its block); each fluid's current is gathered (a player feels the average flow, a fifth
+   * of it where the fluid is under 0.4 deep) and the currents of all fluids push together (applyCurrentsTo)
+   */
+  private updateFluids() {
     const b = this.box();
     let q: Box | null = [b[0] + 0.001, b[1] + 0.001, b[2] + 0.001, b[3] - 0.001, b[4] - 0.001, b[5] - 0.001];
     if (this.vehicle && this.fluidBox) q = this.fluidBox(q);
+    const wasWater = this.inWater;
     if (!q) {
       // (no fluid touches it at all)
-      this.waterHeight = 0; this.lavaHeight = 0; this.inWater = false; this.inLava = false;
-      if (eyes) { this.wasEyeInWater = this.eyeInWater; this.eyeInWater = false; }
-      this.wasTouchingWater = false;
+      this.waterHeight = 0; this.lavaHeight = 0; this.inWater = false; this.inLava = false; this.eyeInWater = false; this.eyeInLava = false;
       return;
     }
     const x0 = Math.floor(q[0]), y0 = Math.floor(q[1]), z0 = Math.floor(q[2]), x1 = Math.ceil(q[3]) - 1, y1 = Math.ceil(q[4]) - 1, z1 = Math.ceil(q[5]) - 1;
-    let wh = 0, lh = 0, eyeW = false, fx = 0, fz = 0, fy = 0, count = 0, ch = 0;
-    const eyeYv = this.y + this.eyeHeight, ex = Math.floor(this.x), ez = Math.floor(this.z);
+    // per fluid (1 water, 2 lava): height above the feet, eyes in it, the summed flow, its count and the current's own height
+    const h = [0, 0, 0], eye = [false, false, false], fx = [0, 0, 0], fy = [0, 0, 0], fz = [0, 0, 0], cnt = [0, 0, 0], ch = [0, 0, 0];
+    const eyeYv = this.y + this.eyeHeight, ex = Math.floor(this.x), ez = Math.floor(this.z), push = !this.flying;
+    // (the water tracker's position: the last block of water reached, whose surface a splash comes up at)
+    let surface = Math.floor(this.y) + 1;
     for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) {
       const s = this.level.getState(x, y, z), fl = this.info.fluid[s], kind = fl & 3; if (!kind) continue;
-      const h = this.fluidHeightAt(x, y, z, kind), top = y + h;
+      const hh = this.fluidHeightAt(x, y, z, kind), top = y + hh;
       if (top < q[1]) continue;
-      if (kind === 1) {
-        if (x === ex && z === ez && eyeYv >= y && eyeYv <= top) eyeW = true;
-        wh = Math.max(top - b[1], wh);
-        const fl2 = this.flow(x, y, z, kind); ch = Math.max(wh, ch);
-        const sc = ch < 0.4 ? ch : 1; fx += fl2[0] * sc; fy += fl2[1] * sc; fz += fl2[2] * sc; count++;
-      } else lh = Math.max(top - b[1], lh);
+      if (x === ex && z === ez && eyeYv >= y && eyeYv <= y + this.heightForCamera(x, y, z, hh)) eye[kind] = true;
+      if (kind === 1) surface = top;
+      h[kind] = Math.max(top - b[1], h[kind]);
+      if (push) {
+        const fl2 = this.flow(x, y, z, kind); ch[kind] = Math.max(h[kind], ch[kind]);
+        const sc = ch[kind] < 0.4 ? ch[kind] : 1; fx[kind] += fl2[0] * sc; fy[kind] += fl2[1] * sc; fz[kind] += fl2[2] * sc; cnt[kind]++;
+      }
     }
-    this.waterHeight = wh; this.lavaHeight = lh; this.inWater = wh > 0; this.inLava = lh > 0;
-    if (eyes) { this.wasEyeInWater = this.eyeInWater; this.eyeInWater = eyeW; }
-    if (this.inWater) { this.fallDistance = 0; if (!this.wasTouchingWater && !this.firstTick) this.onSplash?.(); }
+    this.waterHeight = h[1]; this.lavaHeight = h[2]; this.inWater = h[1] > 0; this.inLava = h[2] > 0; this.eyeInWater = eye[1]; this.eyeInLava = eye[2];
+    // EntityFluidInteraction.forEnteredFluids: water (only) splashes (Entity.onEnterFluid), not on the first tick
+    if (this.inWater && !wasWater && !this.firstTick) this.onSplash?.(surface);
     this.wasTouchingWater = this.inWater;
-    if (count && fx * fx + fy * fy + fz * fz >= 1.0e-5 && !this.flying) {
-      let ix = (fx / count) * 0.014, iy = (fy / count) * 0.014, iz = (fz / count) * 0.014;
-      const l = Math.hypot(ix, iy, iz);
-      if (Math.abs(this.vx) < 0.003 && Math.abs(this.vz) < 0.003 && l < 0.0045) { ix = (ix / l) * 0.0045; iy = (iy / l) * 0.0045; iz = (iz / l) * 0.0045; }
-      this.vx += ix; this.vy += iy; this.vz += iz;
+    if (!push) return;
+    let ix = 0, iy = 0, iz = 0;
+    for (let k = 1; k <= 2; k++) {
+      if (!cnt[k] || fx[k] * fx[k] + fy[k] * fy[k] + fz[k] * fz[k] < f(1.0e-5)) continue;
+      // Fluid.getFlowScale: water 0.014, lava 0.0023333333 (0.007 where lava is fast)
+      const sc = k === 1 ? 0.014 : this.fastLava ? 0.007 : f(0.0023333333);
+      ix += (fx[k] / cnt[k]) * sc; iy += (fy[k] / cnt[k]) * sc; iz += (fz[k] / cnt[k]) * sc;
     }
+    const l = Math.sqrt(ix * ix + iy * iy + iz * iz);
+    if ((this.vx + ix) * (this.vx + ix) + (this.vz + iz) * (this.vz + iz) < 9.0e-6 && l > f(1.0e-5) && l < f(0.0045)) { ix = (ix / l) * f(0.0045); iy = (iy / l) * f(0.0045); iz = (iz / l) * f(0.0045); }
+    this.vx += ix; this.vy += iy; this.vz += iz;
+  }
+  /** FluidState.getHeightForCamera: a source under the sturdy face of the block above fills its block to the top */
+  private heightForCamera(x: number, y: number, z: number, h: number): number {
+    if ((this.info.fluid[this.level.getState(x, y, z)] & 4) === 0) return h;
+    return (this.info.sturdy[this.level.getState(x, y + 1, z)] & 1) === 1 ? 1 : h;
   }
   /** FlowingFluid.getFlow */
   flow(x: number, y: number, z: number, kind: number): [number, number, number] {
@@ -516,8 +574,9 @@ export class Player {
     if (!this.level.isLoaded(px, pz)) return;
     this.refreshScale();
     // baseTick: fluids, swimming
-    this.updateFluids();
-    const underWater = this.wasEyeInWater && this.inWater;
+    this.wasEyeInWater = this.eyeInWater; this.updateFluids();
+    // (26.4: Entity.isUnderWater is whether the eyes are in water now)
+    const underWater = this.eyeInWater;
     if (this.flying) this.swimming = false;
     else if (this.swimming) this.swimming = this.sprinting && this.inWater;
     else this.swimming = this.sprinting && underWater && (this.info.fluid[this.level.getState(px, Math.floor(this.y), pz)] & 3) === 1;
@@ -590,15 +649,15 @@ export class Player {
       ix = (ix / len) * m; iz = (iz / len) * m;
     }
     this.xxa = ix; this.zza = iz; this.jumping = inp.jump;
-    if (this.jumping) {
-      const fh = this.inLava ? this.lavaHeight : this.waterHeight, inW = this.inWater && fh > 0, thr = this.eyeHeight < 0.4 ? 0 : 0.4;
-      if (!inW || (this.onGround && !(fh > thr))) {
-        if (!this.inLava || (this.onGround && this.lavaHeight <= thr)) {
-          if ((this.onGround || (inW && fh <= thr)) && this.jumpDelay === 0) { this.jumpFromGround(); this.jumpDelay = 10; }
-        } else this.vy += f(0.04);
-      } else this.vy += f(0.04);
+    // LivingEntity.aiStep (26.4): with jump held (and fluids mattering: not while flying), any fluid deeper than the jump
+    // threshold (on the ground; any depth off it) lifts the player (jumpInLiquid), else a jump off the ground
+    if (this.jumping && !this.flying) {
+      const thr = this.onGround ? (this.eyeHeight < 0.4 ? 0 : 0.4) : 0;
+      if (this.waterHeight > thr || this.lavaHeight > thr) this.vy += f(0.04);
+      else if (this.onGround && this.jumpDelay === 0) { this.jumpFromGround(); this.jumpDelay = 10; }
     } else this.jumpDelay = 0;
     if (this.fallFlying) this.updateFallFlying();
+    if (this.effect('slow_falling') >= 0 || this.effect('levitation') >= 0) this.fallDistance = 0;
     this.travel(inp);
     if (this.onGround && this.flying && !this.spectator) this.flying = false;
     // LivingEntity.tick
@@ -683,8 +742,8 @@ export class Player {
         else { this.vx *= 0.5; this.vy *= 0.5; this.vz *= 0.5; }
         this.vy -= this.gravity() / 4;
       }
-      // jumpOutOfFluid
-      if (this.horizontalCollision) { const b = this.box(this.x + this.vx, this.y + this.vy + f(0.6) - this.y + oldY, this.z + this.vz); if (this.noCollision(b) && !this.containsLiquid(b)) this.vy = f(0.3); }
+      // LivingEntity.jumpOutOfFluid (26.4: only while jumping or swimming)
+      if ((this.jumping || this.swimming) && this.horizontalCollision) { const b = this.box(this.x + this.vx, this.y + this.vy + f(0.6) - this.y + oldY, this.z + this.vz); if (this.noCollision(b) && !this.containsLiquid(b)) this.vy = f(0.3); }
     } else if (this.fallFlying && !this.flying) {
       // LivingEntity.travelFallFlying: a ladder ends the glide; a wall met at speed hurts
       if (this.onClimbable()) { this.travelInAir(shift); this.fallFlying = false; }
@@ -715,8 +774,8 @@ export class Player {
       let my = this.vy;
       // LivingEntity.travelInAir: levitation lifts, slow falling falls at a hundredth a tick
       const lev = this.effect('levitation');
-      if (lev >= 0) { my += (0.05 * (lev + 1) - my) * 0.2; this.fallDistance = 0; }
-      else if (this.level.isLoaded(Math.floor(this.x), Math.floor(this.z))) { my -= this.vy <= 0 && this.effect('slow_falling') >= 0 ? Math.min(this.gravity(), 0.01) : this.gravity(); if (this.vy <= 0 && this.effect('slow_falling') >= 0) this.fallDistance = 0; }
+      if (lev >= 0) my += (0.05 * (lev + 1) - my) * 0.2;
+      else if (this.level.isLoaded(Math.floor(this.x), Math.floor(this.z))) my -= this.vy <= 0 && this.effect('slow_falling') >= 0 ? Math.min(this.gravity(), 0.01) : this.gravity();
       else my = this.y > -64 ? -0.1 : 0;
       const fr = f(bf * f(0.91));
       this.vx *= fr; this.vy = my * f(0.98); this.vz *= fr;

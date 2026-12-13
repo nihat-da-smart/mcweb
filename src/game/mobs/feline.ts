@@ -73,7 +73,8 @@ export class Cat extends Feline {
     if (this.tamed) {
       if (item && w.inTag(item, 'cat_collar_dyes')) {
         const dye = item.endsWith('_dye') ? item.slice(0, -4) : null;
-        if (dye && dye !== (this.data.collar ?? 'red')) { this.data.collar = dye; this.data.persistent = true; return 'used'; }
+        // (26.4: with the dye's sound)
+        if (dye && dye !== (this.data.collar ?? 'red')) { w.sound('item.dye.use', this.x, this.y, this.z, 1, 1); this.data.collar = dye; this.data.persistent = true; return 'used'; }
       } else if (item && w.inTag(item, 'cat_food') && this.health < this.maxHealth) {
         const food = w.itemData.get(item, 'food'); this.health = Math.min(this.maxHealth, this.health + (food ? food.nutrition ?? 1 : 1));
         this.playSound(this.sound('eat'), 1, 1); return 'used';

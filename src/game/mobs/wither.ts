@@ -53,8 +53,8 @@ export class WitherBoss extends Mob {
     const by = src?.by as Mob | null | undefined;
     if (by instanceof WitherBoss) return false;
     if (this.invul > 0 && !BYPASSES_INVULNERABILITY.has(type)) return false;
-    // its armour turns arrows, tridents and wind charges
-    if (this.powered && (src?.arrow || type === 'wind_charge')) return false;
+    // its armour turns arrows, tridents, wind charges and (26.4) ice balls
+    if (this.powered && (src?.arrow || type === 'wind_charge' || src?.direct === 'ice_ball')) return false;
     // nothing undead harms it
     if (by && !by.isPlayer && by.undead) return false;
     if (this.destroyBlocksTick <= 0) this.destroyBlocksTick = 20;
@@ -154,8 +154,8 @@ export class WitherBoss extends Mob {
         const s = w.getState(x, y, z);
         if (s !== 0 && !(w.info.flags[s] & 1) && !w.blockTag(s, 'wither_immune')) { w.destroyBlock(x, y, z, true, this); destroyed = true; }
       }
-      // level event 1022
-      if (destroyed) this.playSound('entity.wither.break_block', 2, (this.rnd.float() - this.rnd.float()) * 0.2 + 1);
+      // level event 1022 (26.4: not from a silent one)
+      if (destroyed && !this.data.silent) this.playSound('entity.wither.break_block', 2, (this.rnd.float() - this.rnd.float()) * 0.2 + 1);
     }
     if (this.tickCount % 20 === 0) this.heal(1);
   }

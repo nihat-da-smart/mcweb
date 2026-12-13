@@ -1,6 +1,6 @@
 # mcweb
 
-A browser port of singleplayer Minecraft: Java Edition 26.3, built from the game's own data.
+A browser port of singleplayer Minecraft: Java Edition 26.4, built from the game's own data.
 
 Nothing from the game ships in this folder. `npm run setup` reads your own client and server jars and builds
 everything under `public/` on your machine.
@@ -10,17 +10,17 @@ everything under `public/` on your machine.
 Needs Node 20+ and Java 25+ (the Java runtime that the Minecraft launcher installs is found automatically).
 
     npm install
-    npm run setup -- path/to/client-26.3.jar path/to/server-26.3.jar
+    npm run setup -- path/to/client-26.4.jar path/to/server-26.4.jar
     npm run dev
 
 Then open the printed URL. If setup cannot find Java 25, point it at one:
 
-    JAVA=/path/to/java npm run setup -- path/to/client-26.3.jar path/to/server-26.3.jar
+    JAVA=/path/to/java npm run setup -- path/to/client-26.4.jar path/to/server-26.4.jar
 
 Sounds, music and the title screen panorama are not inside the jars. Setup picks them up from the launcher's
 assets folder when it finds one. To name the folder (or a zip of it) yourself, pass it as a third argument:
 
-    npm run setup -- path/to/client-26.3.jar path/to/server-26.3.jar path/to/assets
+    npm run setup -- path/to/client-26.4.jar path/to/server-26.4.jar path/to/assets
 
 Run setup again after updating this folder: the generated data format changes between versions. It
 remembers the files it used, so after an update this is enough:
@@ -31,7 +31,7 @@ remembers the files it used, so after an update this is enough:
 and Desktop, and for the client jar of the same version in the launcher's `versions` folder.)
 
 Without the launcher (a computer that has no Minecraft installed), `npm run fetch` gets the same files from
-Mojang's own servers, as the launcher does: the client and server jars of 26.3 (checked against their checksums),
+Mojang's own servers, as the launcher does: the client and server jars of 26.4 (checked against their checksums),
 the launcher assets setup reads, and Java 25 (Eclipse Temurin) when none is installed, all under `.cache/`, then it
 runs setup with them. `node tools/fetch-game.mjs <version>` fetches another version without running setup.
 
@@ -46,6 +46,24 @@ your browser, so it plays as fast as on your own computer; the codespace only se
 The forwarded port is private to your GitHub account unless you make it public in the Ports tab. Keep it private:
 a public port hands the game to anyone with the link, and lets anyone use the multiplayer bridge through your
 codespace. Multiplayer, skins and resource packs from servers work through the private port as they do locally.
+
+## New in 26.4
+
+- the ice caves, a cave biome under frozen oceans and coasts, with their own ores, ice crevasses, ice crystals, icicle
+  clusters, large icicles and snow
+- brittle ice that cracks under whoever stands on it until it breaks, icicles that fall when what holds them is gone, ice
+  crystals, and the new building blocks: packed ice bricks and chiseled packed ice, snow bricks, calcite pillars,
+  polished calcite and its bricks (with their slabs, stairs and walls) and chiseled soulshale
+- the frostbite, a zombie of the cold that throws ice balls from up to sixteen blocks and freezes what it strikes; a
+  zombie that spends seven seconds in powder snow shakes for fifteen more and turns into one (a husk into a zombie)
+- ice balls to throw and to dispense, the freezing effect with its potions and arrows, and the cold sulfur cube (blue
+  ice in it) that freezes the water under it
+- jukeboxes that hold a playlist of discs, and the disc "Flurry"
+- `/effect` with several effects (or a tag of them) at once
+- the Other Players screen (P), the repeat recipe or trade key (R), the debug screen in groups with its options screen
+  (F3 + F6), names for the recipe book's tabs, and improved fog: far terrain fades into the sky drawn behind it rather
+  than into the fog's colour (Video Settings, on by default), with the sky occluder over what lies below the horizon
+- multiplayer with 26.4 servers (protocol 778)
 
 ## Controls
 
@@ -74,14 +92,18 @@ Esc unbinds). They are saved in the browser together with the other options.
 | F5 | first person, third person from behind, third person from the front |
 | F11 | fullscreen |
 | Esc | game menu |
-| F3 | debug screen |
+| F3 | debug screen (as in 26.4: its entries in groups of facts in two columns, what each shows set under F3 + F6) |
 | F3 + A, B, G | reload chunks, show hit boxes, show chunk borders |
 | F3 + H, C, I | advanced tooltips, copy your position, copy the targeted block or mob as a command |
 | F3 + D, P, V | clear the chat, pause when the window loses focus (on or off), version |
 | F3 + F4 | game mode switcher: F4 walks through the modes, letting go of F3 switches |
 | F3 + N | spectator mode and back |
+| F3 + F6 | debug options: each entry of the debug screen off, shown with F3 or always, the Default and Performance profiles, its own GUI scale |
+| F3 + 2, F3 + 4 | the frame time and tick time charts, the light map |
 | F3 + Esc | pause without the menu |
-| P, L, G, O, Tab | social interactions, advancements, quick actions, friends, player list: these have nothing to show in singleplayer (P says so, as in the game) |
+| R | in a crafting screen, the last recipe placed again (Shift: as many as fit); in a villager's screen, the trade chosen again (26.4) |
+| P | Other Players: everyone on the server with their skins, mute and unmute (only in multiplayer: in singleplayer it says so, as the game does) |
+| L, G, O, Tab | advancements, quick actions, friends, player list: these have nothing to show in singleplayer |
 
 Options > Controls holds the game's switches: hold or toggle for sneak, sprint, attack and use, auto-jump,
 the sprint window, the operator items tab. Mouse Settings holds sensitivity, scroll sensitivity, discrete
@@ -257,23 +279,25 @@ Make Backup on the Edit World screen saves any world the same way.
 
 ## What matches the game
 
-Checked block for block against chunks generated by the real 26.3 server (seed 12345):
+Checked block for block against chunks generated by the real 26.4 server (seed 12345):
 
-- terrain: noise, aquifers, surface materials, cave and canyon carvers, biomes (401 chunks)
-- decoration: every overworld feature, checked in 98 isolated chunks covering all 56 overworld biomes. Trees
-  with all trunk, foliage and root placers and their decorators, ores, geodes, dungeons, lakes, springs,
-  dripstone, lush caves, sculk, glow lichen, corals, kelp and seagrass, icebergs and ice spikes, bamboo, pale
-  gardens, mangroves, desert wells, fossils, snow and ice
+- terrain: noise, aquifers, surface materials, cave and canyon carvers, biomes (401 chunks, 39.4 million blocks:
+  the only 22 that differ are water the real server's fluid ticks had already moved on after generating)
+- decoration: every overworld feature, checked in 92 isolated chunks, a lattice of 36 and one chunk in each of 56
+  different overworld biomes. Trees with all trunk, foliage and root placers and their decorators, ores, geodes,
+  dungeons, lakes, springs, dripstone, lush caves, sculk, glow lichen, corals, kelp and seagrass, icebergs and ice
+  spikes, bamboo, pale gardens, mangroves, desert wells, fossils, snow and ice, and 26.4's ice caves
 - the step the game runs when a chunk becomes active: fluids start to flow, plants that lost their support
   break, bubble columns form above magma and soul sand
-- result: 86.7 million blocks compared, 0 differ
-- world spawn selection
+- result: 81.4 million blocks compared, 0 differ
+- world spawn selection and `/locate` (biomes and structures land where the real server finds them)
 
 The comparison works on isolated chunks, because the game decorates neighbouring chunks in an order that
 depends on thread timing. In normal play that order differs between two runs of the real game as well.
 
-Checked tick for tick against the real server with scripted test worlds (165 scenes and moments identical; the
-only 3 that differ show a plant age that the game picks at random):
+Checked tick for tick against the real 26.4 server with scripted test worlds (288 scenes and moments, 286 identical;
+the 2 that differ show a tripwire pressed for a moment by the item of a hook that broke off, and the scripted check has
+no dropped items):
 
 - redstone circuits: signal strength along wires, inverters, clocks and torch burnout, repeater delays and
   locking, comparators in both modes, observers, powered doors, gates, lamps and bulbs
@@ -283,7 +307,7 @@ only 3 that differ show a plant age that the game picks at random):
 
 Ported from the game code and data, checked with small test worlds and by eye:
 
-- block states (all 35,723), collision and outline shapes, light values and occlusion, dumped from the server classes
+- block states (all 37,840 of 1,311 blocks), collision and outline shapes, light values and occlusion, dumped from the server classes
 - block updates: the neighbour update queue, shape updates for about 60 block classes (plants, vines, fences,
   panes, doors, beds, snow, leaves and more) and scheduled ticks in the game's order
 - water and lava: spreading, slopes toward holes, infinite sources, drying up, obsidian, cobblestone, stone
@@ -655,7 +679,7 @@ Ported from the game code and data, checked with small test worlds and by eye:
   error messages
 - third person views with the player model (walk cycle, arm swing, sneaking, swimming, held items)
 - GUI: the Mojang Studios loading screen with its progress bar (fading into the title screen), title, world list
-  (as in 26.3: the search box over the worlds by name or folder, each world's picture, name, folder with when it was
+  (as in 26.4: the search box over the worlds by name or folder, each world's picture, name, folder with when it was
   last played, and mode; a click on the picture plays; Edit, Delete and Re-Create, which opens the creation screen with
   the world's name, seed, type and its settings, options, game rules as they are and data packs; with no world at all,
   Singleplayer goes straight to Create World), world creation, loading, game menu, options with the controls, mouse settings and
@@ -726,7 +750,7 @@ Ported from the game code and data, checked with small test worlds and by eye:
 
 ## Redstone machines
 
-Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test cells for this part):
+Checked against the real 26.4 server tick by tick (`test/scenes.ts`):
 
 - pistons and sticky pistons: what can be pushed, the 12 block limit, slime and honey blocks,
   quasi-connectivity, a sticky piston that lets go of its block on a short pulse. Moving blocks are drawn
@@ -1284,7 +1308,7 @@ Checked against the real 26.3 server tick by tick (`test/scenes.ts`, 104 test ce
   Blindness now closes in the view as well
 - sculk catalysts: a death within eight blocks makes one bloom, and the experience the dying would have dropped
   spreads out as sculk instead: veins and sculk creep over the stone, with sensors and shriekers growing on it
-- falls and bounces as in 26.3: slime blocks, beds and the shelf mushroom throw a fall back up by their own bounce
+- falls and bounces as in 26.4: slime blocks, beds and the shelf mushroom throw a fall back up by their own bounce
   (sneaking or honey stops it), and a bounce allows for the part of the tick left after the landing, so a slime block
   returns almost all of a fall. Beds and shelf mushrooms take half the fall off, hay and honey four fifths of the
   damage, powder snow all of it (with a thud from four blocks), a stalagmite's tip two and a half blocks more at twice
@@ -1318,7 +1342,7 @@ The files stay in the browser's own storage. `MODDING.md` has the reference, and
 
 ## Multiplayer
 
-**Multiplayer** on the title screen joins real Java Edition 26.3 servers (protocol 777). A browser cannot open a game
+**Multiplayer** on the title screen joins real Java Edition 26.4 servers (protocol 778). A browser cannot open a game
 connection itself, so the dev server (`npm run dev`, or `npm run preview` after a build) carries the connection over a
 WebSocket at `/mcbridge` to the server you name; that is all the bridge does. The server list, direct connection,
 adding, editing and pinging servers work as in the game; the name you play as is set on the list screen.
@@ -1423,7 +1447,7 @@ services. A mannequin or a player head whose profile is just a name or an id (`/
   renderers
 - `src/ui`: GUI screens and HUD
 - `src/mods`: the JavaScript mod loader and the `api` the mods get (`MODDING.md`)
-- `src/net`: multiplayer: the protocol (frames, compression, the packet ids of 26.3), logging in and the
+- `src/net`: multiplayer: the protocol (frames, compression, the packet ids of 26.4), logging in and the
   configuration phase, and the play session: the world, entities, containers and effects a server sends.
   `tools/mcbridge.mjs` is the WebSocket bridge the dev server runs
 - `tools`: setup scripts. `tools/java/McwebDump.java` and `tools/java/ModelDump.java` are the two small Java

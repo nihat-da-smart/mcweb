@@ -1,6 +1,6 @@
 // /worldborder, as WorldBorderCommand runs it: on the border of the dimension the command runs in.
 import { command, javaFixed, javaFloat, javaDouble, type Cmd } from '../engine';
-import type { WC } from '../selector';
+import { xzOf, type Coords2 } from '../selector';
 import { MAX_SIZE, MAX_CENTER, type WorldBorder } from '../../worldborder';
 
 const f = Math.fround;
@@ -34,8 +34,8 @@ command('worldborder add distance time', (c) => setSize(c, borderOf(c).getSize()
 
 // setCenter: the position as floats (Vec2Argument.getVec2), no further out than the largest centre
 command('worldborder center pos', (c) => {
-  const wb = borderOf(c), [wx, wz] = c.get<[WC, WC]>('pos'), p = c.src.pos;
-  const x = f(wx.rel ? p[0] + wx.v : wx.v), z = f(wz.rel ? p[2] + wz.v : wz.v);
+  const wb = borderOf(c), xz = xzOf(c.get<Coords2>('pos'), c.src);
+  const x = f(xz[0]), z = f(xz[1]);
   if (wb.centerX === x && wb.centerZ === z) throw c.fail('commands.worldborder.center.failed');
   if (Math.abs(x) > MAX_CENTER || Math.abs(z) > MAX_CENTER) throw c.fail('commands.worldborder.set.failed.far', javaDouble(MAX_CENTER));
   wb.setCenter(x, z);

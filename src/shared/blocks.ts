@@ -55,9 +55,11 @@ export class Blocks {
     return state;
   }
   hasProp(state: number, prop: string): boolean { return this.props[this.stateBlock[state]].some((p) => p[0] === prop); }
+  /** the properties of a state with their values, in the block's order (StateHolder.getValues: sorted by name) */
   propsOf(state: number): Record<string, string> {
-    const b = this.stateBlock[state], ps = this.props[b], o: Record<string, string> = {}; let off = state - this.base[b];
-    for (let i = ps.length - 1; i >= 0; i--) { const n = ps[i][1].length, v = off % n; o[ps[i][0]] = ps[i][1][v]; off = (off - v) / n; }
+    const b = this.stateBlock[state], ps = this.props[b], vals: string[] = new Array(ps.length), o: Record<string, string> = {}; let off = state - this.base[b];
+    for (let i = ps.length - 1; i >= 0; i--) { const n = ps[i][1].length, v = off % n; vals[i] = ps[i][1][v]; off = (off - v) / n; }
+    for (let i = 0; i < ps.length; i++) o[ps[i][0]] = vals[i];
     return o;
   }
   /** BlockState.withPropertiesOf: copies every property the two states share */

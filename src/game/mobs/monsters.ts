@@ -5,7 +5,7 @@ import { RangedAttackGoal } from './witch';
 import { Mob as MobClass } from './entity';
 import { MoveControl } from './nav';
 import { PT } from './path';
-import { Goal, MOVE, ZombieAttackGoal, RandomStrollGoal, LookAtPlayerGoal, RandomLookAroundGoal, HurtByTargetGoal, PlayerTargetGoal, NearestMobTargetGoal, defaultRandomPosTowards } from './goals';
+import { Goal, MOVE, ZombieAttackGoal, RandomStrollGoal, LookAtPlayerGoal, RandomLookAroundGoal, HurtByTargetGoal, PlayerTargetGoal, NearestMobTargetGoal, defaultRandomPosTowards, rangedUncertainty } from './goals';
 import { ZombieAttackTurtleEggGoal } from './turtle';
 import { zombieAttributes, zombieDoorGoal } from './zombie';
 
@@ -13,6 +13,16 @@ const f = Math.fround;
 const sounds = (name: string) => ({ ambient: `entity.${name}.ambient`, hurt: `entity.${name}.hurt`, death: `entity.${name}.death`, step: `entity.${name}.step` });
 /** Monster.checkSurfaceMonstersSpawnRules: as other monsters, under the open sky */
 const surface = (c: SpawnCheck) => c.monster() && c.seeSky(0, 0, 0);
+/**
+ * Monster.checkColdVariantSpawnRules (strays and, 26.4, frostbites): as other monsters; in a biome of
+ * spawns_cold_variants_underground (ice caves) anywhere, elsewhere under the open sky (looking through powder snow)
+ */
+const coldVariant = (c: SpawnCheck) => {
+  const can = c.monster();
+  if (c.biomeTag('spawns_cold_variants_underground')) return can;
+  let dy = 1; while (c.block(0, dy, 0) === 'powder_snow') dy++;
+  return can && c.seeSky(0, dy - 1, 0);
+};
 
 // VillagerType.byBiome: the look of villagers (and zombie villagers) from the biome they come from
 const VILLAGER_TYPES: Record<string, string> = {
@@ -20,7 +30,7 @@ const VILLAGER_TYPES: Record<string, string> = {
   bamboo_jungle: 'jungle', jungle: 'jungle', sparse_jungle: 'jungle',
   savanna_plateau: 'savanna', savanna: 'savanna', windswept_savanna: 'savanna',
   deep_frozen_ocean: 'snow', frozen_ocean: 'snow', frozen_river: 'snow', ice_spikes: 'snow', snowy_beach: 'snow', snowy_taiga: 'snow', snowy_plains: 'snow',
-  grove: 'snow', snowy_slopes: 'snow', frozen_peaks: 'snow', jagged_peaks: 'snow',
+  grove: 'snow', snowy_slopes: 'snow', frozen_peaks: 'snow', jagged_peaks: 'snow', ice_caves: 'snow',
   swamp: 'swamp', mangrove_swamp: 'swamp',
   old_growth_spruce_taiga: 'taiga', old_growth_pine_taiga: 'taiga', taiga: 'taiga', windswept_forest: 'taiga', windswept_gravelly_hills: 'taiga', windswept_hills: 'taiga',
 };
@@ -35,6 +45,8 @@ class Drowned extends MobClass {
   /** Drowned.okTarget: by day only what is in the water */
   okTarget(): boolean { const t = this.target; return !!t && (!this.world.brightOutside() || targetInWater(this)); }
   wantsToSwim(): boolean { return this.searchingForLand || (!!this.target && targetInWater(this)); }
+  /** Drowned.updateSwimming: it swims under water when it wants to */
+  swimmingNow(): boolean { return this.underWater && this.wantsToSwim(); }
   /** Entity.isUnderWater */
   get underWater(): boolean { return this.eyeInWater; }
   /** Drowned.performRangedAttack: a trident like the one it holds is thrown (and it keeps its own) */
@@ -156,11 +168,59 @@ class DrownedAttackGoal extends ZombieAttackGoal {
   canContinue() { return super.canContinue() && (this.mob as Drowned).okTarget(); }
 }
 
+// ---------------- the frostbite (26.4)
+/**
+ * RangedZombie and Frostbite: a zombie of the cold that throws ice balls from up to sixteen blocks while it holds one (until it
+ * is close: within three blocks once throwing, five before), strikes with frost, and walks through powder snow
+ */
+class Frostbite extends MobClass {
+  /** RangedZombie.isRanged: the throwing goal is running */
+  isRanged = false;
+  constructor(w: MobWorld, def: MobDef) { super(w, def); this.malusOverride.set(PT.POWDER_SNOW, 0); this.malusOverride.set(PT.ON_TOP_OF_POWDER_SNOW, 0); }
+  /**
+   * RangedZombie.shouldDoRangedAttack: an ice ball in hand and the target in range; far enough, or not within reach of a blow
+   * while no path gets there
+   */
+  shouldDoRangedAttack(): boolean {
+    if (this.hand !== 'ice_ball') return false;
+    const t = this.target; if (!t || !t.alive) return false;
+    const d = this.distSq(t.x, t.y, t.z);
+    if (d > 16 * 16) return false;
+    if (d >= (this.isRanged ? 9 : 25)) return true;
+    if (this.inMeleeRange(t)) return false;
+    const path = this.nav.path ?? this.nav.createPath(t.x, t.y, t.z, 0);
+    return !!path && path.target[0] === Math.floor(t.x) && path.target[1] === Math.floor(t.y) && path.target[2] === Math.floor(t.z) && !path.reached;
+  }
+  /**
+   * RangedZombie.performRangedAttack: an ice ball like the one it holds, from just under its eyes at a third of the target's
+   * height, lifted by the distance (Projectile.getTrajectoryCorrectionFactor: four times its gravity); Frostbite: the arm swings
+   */
+  throwAt(t: Target) {
+    const y0 = this.eyeY - f(0.1), xd = t.x - this.x, yd = t.y + t.height * f(0.33333334) - y0, zd = t.z - this.z, dist = Math.sqrt(xd * xd + zd * zd);
+    this.world.throwProjectile?.(this, 'ice_ball', this.x, y0, this.z, xd, yd + dist * (0.03 * 4), zd, 1.6, rangedUncertainty(this));
+    this.playSound('entity.frostbite.throw', 1, 0.4 / (this.rnd.float() * 0.4 + 0.8));
+    this.swingTime = 0;
+  }
+}
+/** RangedZombie.RangedZombieRangedAttackGoal: while it should throw (the Frostbite's goes on closing in while in range) */
+class RangedZombieRangedAttackGoal extends RangedAttackGoal {
+  constructor(private z: Frostbite, min: () => number, max: () => number, radius: number, private stopInRange: boolean) { super(z, 1, min, max, radius); }
+  canUse() { return super.canUse() && this.z.shouldDoRangedAttack(); }
+  canContinue() { return super.canContinue() && this.z.shouldDoRangedAttack(); }
+  start() { super.start(); this.z.aggressive = true; this.z.isRanged = true; }
+  stop() { super.stop(); this.z.aggressive = false; this.z.isRanged = false; }
+  protected stopWhenInRange() { return this.stopInRange; }
+}
+/** Frostbite.getRangedAttackIntervalMin and Max: a throw every one to two seconds, three on Easy, a quicker one on Hard */
+const frostbiteInterval = (m: Mob, max: boolean) => { const d = m.world.difficultyId(); return Math.trunc(20 * (d === 1 ? 3 : d === 3 ? (max ? 1.5 : 0.75) : max ? 2 : 1)); };
+
 export function monsters(base: Record<string, MobDef>): Record<string, MobDef> {
   const zombie = base.zombie, skeleton = base.skeleton, spider = base.spider;
   return {
     husk: {
-      ...zombie, type: 'husk', family: 'zombie', sunSensitive: false, sounds: sounds('husk'), drownsInto: 'zombie', babyWidth: 0.49, babyHeight: 0.98, babyEye: 0.825,
+      ...zombie, type: 'husk', family: 'zombie', sunSensitive: false, sounds: sounds('husk'), drownsInto: 'zombie', drownEvent: 1041, babyWidth: 0.49, babyHeight: 0.98, babyEye: 0.825,
+      // (26.4: frozen through it turns into a zombie too, with the same sound)
+      freezesInto: 'zombie', freezeEvent: 1041,
       // Husk.doHurtTarget: with empty hands its blow brings hunger
       onHit: (m, t) => { if (!m.hand) m.world.giveEffect(t, { id: 'hunger', dur: 140 * Math.trunc(m.world.difficulty()), amp: 0 }); },
       spawnRule: surface,
@@ -176,7 +236,35 @@ export function monsters(base: Record<string, MobDef>): Record<string, MobDef> {
         p.setRot(m.yRot); w.ride?.(p, c);
       },
     },
-    zombie: { ...zombie, drownsInto: 'drowned' },
+    // (26.4: seven seconds in powder snow turn a zombie into a frostbite)
+    zombie: { ...zombie, drownsInto: 'drowned', freezesInto: 'frostbite', freezeEvent: 1056 },
+    frostbite: {
+      ...zombie, type: 'frostbite', family: 'zombie', maxHealth: 24, speed: f(0.21), sounds: sounds('frostbite'), create: (w, d) => new Frostbite(w, d),
+      drownsInto: 'zombie', drownEvent: 1057, freezesInto: undefined, freeInPowderSnow: true, preferredWeapons: 'frostbite_preferred_weapons',
+      // Frostbite.doHurtTarget: a zombie's blow (Zombie.doHurtTarget), and one that lands freezes for three seconds
+      onHit: (m, t) => { zombie.onHit?.(m, t); m.world.giveEffect(t, { id: 'freezing', dur: 60, amp: 0 }, m); },
+      // Zombie.finalizeSpawn with Frostbite.populateDefaultEquipmentSlots: no armour nor weapons, one in four holds an ice ball
+      // (a frostbite that a change of kind makes is not dressed again: Mobs.convert does not equip)
+      equip: (m) => {
+        if (m.rnd.float() < 0.55 * m.specialMultiplier()) m.data.pickUpLoot = true;
+        if (m.rnd.float() > 0.75) { m.hand = 'ice_ball'; m.data.handStack = { id: 'ice_ball', count: 1 }; }
+        m.enchantEquipment();
+        zombieAttributes(m);
+      },
+      // Monster.checkColdVariantSpawnRules
+      spawnRule: (c) => coldVariant(c),
+      goals: (m) => {
+        const fb = m as Frostbite;
+        // Zombie.registerGoals with Frostbite.addBehaviourGoals: ice balls from sixteen blocks, blows every second and a half
+        m.goals.add(4, new ZombieAttackTurtleEggGoal(m, 1.0, 3)); zombieDoorGoal(m); m.goals.add(8, new LookAtPlayerGoal(m, 8)); m.goals.add(8, new RandomLookAroundGoal(m));
+        m.goals.add(1, new RangedZombieRangedAttackGoal(fb, () => frostbiteInterval(m, false), () => frostbiteInterval(m, true), 16, false));
+        m.goals.add(2, new ZombieAttackGoal(m, 1.0, false, 30)); m.goals.add(3, new RandomStrollGoal(m, 1.0));
+        m.targets.add(1, new HurtByTargetGoal(m, true)); m.targets.add(2, new PlayerTargetGoal(m));
+        m.targets.add(3, new NearestMobTargetGoal(m, (o) => o.def.type === 'villager' || o.def.type === 'wandering_trader', false));
+        m.targets.add(3, new NearestMobTargetGoal(m, (o) => o.def.type === 'iron_golem', true));
+        m.targets.add(5, new NearestMobTargetGoal(m, (o) => o.def.type === 'turtle' && o.baby && !o.inWater, true));
+      },
+    },
     // Giant: a zombie six times the size with no goals at all (Mob.registerGoals adds none); only commands bring one
     giant: {
       ...zombie, type: 'giant', family: 'zombie', width: 3.6, height: 12, eye: 10.44, shadow: 3, maxHealth: 100, speed: 0.5, attackDamage: 50, followRange: 16, armor: 0,
@@ -191,6 +279,8 @@ export function monsters(base: Record<string, MobDef>): Record<string, MobDef> {
     },
     drowned: {
       ...zombie, type: 'drowned', family: 'zombie', stepHeight: 1, placement: 'water', drownsInto: undefined, babyWidth: 0.49, babyHeight: 0.98, babyEye: 0.775,
+      // (26.4: frozen through it turns back into a zombie)
+      freezesInto: 'zombie', freezeEvent: 1058, preferredWeapons: 'drowned_preferred_weapons',
       sounds: sounds('drowned'), create: (w, d) => new Drowned(w, d),
       sound: (m, kind) => (m.inWater ? `entity.drowned.${kind === 'ambient' ? 'ambient_water' : kind + '_water'}` : `entity.drowned.${kind}`),
       // Drowned.populateDefaultEquipmentSlots: one in ten holds a trident or a fishing rod; a few carry a nautilus shell
@@ -224,14 +314,14 @@ export function monsters(base: Record<string, MobDef>): Record<string, MobDef> {
     },
     stray: {
       ...skeleton, freezesInto: undefined, type: 'stray', family: 'skeleton', sounds: sounds('stray'), arrowEffects: [{ id: 'slowness', dur: 600, amp: 0 }],
-      // Stray.checkStraySpawnRules: under the open sky, looking through powder snow
-      spawnRule: (c) => { let dy = 1; while (c.block(0, dy, 0) === 'powder_snow') dy++; return c.monster() && c.seeSky(0, dy - 1, 0); },
+      // Monster.checkColdVariantSpawnRules (26.4, was Stray.checkStraySpawnRules)
+      spawnRule: (c) => coldVariant(c),
     },
     bogged: {
       ...skeleton, freezesInto: undefined, type: 'bogged', family: 'skeleton', maxHealth: 16, sounds: sounds('bogged'), attackInterval: 70, arrowEffects: [{ id: 'poison', dur: 100, amp: 0 }],
       // (shears take its mushrooms: Mobs.shear)
     },
-    parched: { ...skeleton, freezesInto: undefined, type: 'parched', family: 'skeleton', immuneTo: ['weakness'], maxHealth: 16, sounds: sounds('parched'), attackInterval: 70, spawnRule: surface, arrowEffects: [{ id: 'weakness', dur: 600, amp: 0 }] },
+    parched: { ...skeleton, freezesInto: undefined, type: 'parched', family: 'skeleton', maxHealth: 16, sounds: sounds('parched'), attackInterval: 70, spawnRule: surface, arrowEffects: [{ id: 'weakness', dur: 600, amp: 0 }] },
     // CaveSpider.doHurtTarget: seven seconds of poison on Normal, fifteen on Hard
     cave_spider: { ...spider, type: 'cave_spider', family: 'spider', seat: undefined, width: 0.7, height: 0.5, eye: 0.45, babyWidth: 0.7, babyHeight: 0.5, babyEye: 0.45, maxHealth: 12, shadow: 0.56, onHit: (m, t) => { const secs = [0, 0, 7, 15][m.world.difficultyId()]; if (secs > 0) m.world.giveEffect(t, { id: 'poison', dur: secs * 20, amp: 0 }); } },
   };

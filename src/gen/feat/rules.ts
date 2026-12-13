@@ -1,4 +1,4 @@
-// Block survival rules (BlockState.canSurvive) shared by world generation and gameplay. In 26.3 most of them are tag driven.
+// Block survival rules (BlockState.canSurvive) shared by world generation and gameplay. In 26.4 most of them are tag driven.
 import type { Blocks } from '../../shared/blocks';
 import { StateInfo, F } from '../../shared/stateinfo';
 export interface Reader { get(x: number, y: number, z: number): number; /** raw brightness (max of sky and block light) where real light exists */ light?(x: number, y: number, z: number): number; }
@@ -26,7 +26,6 @@ export class Rules {
       CactusFlowerBlock: (s) => tag('support_override_cactus_flower')[s] === 1 || sturdy(s, 1, 1),
       LilyPadBlock: (s, x, y, z, L) => (this.fluidIn(fl[s], 'supports_lily_pad') || tag('supports_lily_pad')[s] === 1) && (fl[L.get(x, y + 1, z)] & 3) === 0,
       MangrovePropaguleBlock: (s) => tag('supports_mangrove_propagule')[s] === 1,
-      MushroomBlock: (s) => (info_.flags[s] & F.SOLID_RENDER) !== 0,
       SeaPickleBlock: (s) => this.faceCover(info_.collision[s], 1) > 0 || sturdy(s, 1),
       SeagrassBlock: (s) => sturdy(s, 1) && !tag('cannot_support_seagrass')[s],
       TallSeagrassBlock: (s) => sturdy(s, 1) && !tag('cannot_support_seagrass')[s],
@@ -57,11 +56,12 @@ export class Rules {
         if (b.get(s, 'half') === 'upper') { const below = L.get(x, y - 1, z); return sb[below] === sb[s] && b.get(below, 'half') === 'lower'; }
         const f0 = fl[L.get(x, y, z)]; return vegetation(s, x, y, z, L, light) && (f0 & 3) === 1 && f0 >> 4 === 8;
       },
-      MushroomBlock: (s, x, y, z, L, light) => { const below = L.get(x, y - 1, z); return tag('overrides_mushroom_light_requirement')[below] === 1 || (light < 13 && (info_.flags[below] & F.SOLID_RENDER) !== 0); },
+      // (26.4: on any block with a sturdy centre on top, whatever the light; MushroomBlock.canSupportCenter)
+      MushroomBlock: (s, x, y, z, L) => sturdy(L.get(x, y - 1, z), 1, 1),
       SeaPickleBlock: vegetation,
       LeafLitterBlock: (s, x, y, z, L) => sturdy(L.get(x, y - 1, z), 1),
       MangrovePropaguleBlock: (s, x, y, z, L, light) => (b.get(s, 'hanging') === 'true' ? tag('supports_hanging_mangrove_propagule')[L.get(x, y + 1, z)] === 1 : vegetation(s, x, y, z, L, light)),
-      AmethystClusterBlock: facingBack((d) => d),
+      AbstractCrystalClusterBlock: facingBack((d) => d),
       BaseCoralWallFanBlock: facingBack((d) => d),
       ShelfMushroomBlock: facingBack((d) => d),
       WallTorchBlock: facingBack((d) => d), RedstoneWallTorchBlock: facingBack((d) => d),
@@ -77,8 +77,9 @@ export class Rules {
         return sturdy(n, up ? 1 : 0) || (sb[n] === sb[s] && b.get(n, 'vertical_direction') === dir);
       },
       BubbleColumnBlock: (s, x, y, z, L) => { const n = L.get(x, y - 1, z); return sb[n] === sb[s] || tag('enables_bubble_column_push_up')[n] === 1 || tag('enables_bubble_column_drag_down')[n] === 1; },
-      // FrogspawnBlock.mayPlaceOn: water (or a block that holds spawn) under it, and no fluid where it is
-      FrogspawnBlock: (s, x, y, z, L) => { const below = L.get(x, y - 1, z); return (this.fluidIn(fl[below], 'supports_frogspawn') || tag('supports_frogspawn')[below] === 1) && (fl[L.get(x, y, z)] & 3) === 0; },
+      // FrogspawnBlock.mayPlaceOn: water (26.4: a source of it, supportsFrogSpawn) or a block that holds spawn under it, and no
+      // fluid where it is
+      FrogspawnBlock: (s, x, y, z, L) => { const below = L.get(x, y - 1, z); return (((fl[below] & 4) !== 0 && this.fluidIn(fl[below], 'supports_frogspawn')) || tag('supports_frogspawn')[below] === 1) && (fl[L.get(x, y, z)] & 3) === 0; },
       BambooSaplingBlock: (s, x, y, z, L) => tag('supports_bamboo')[L.get(x, y - 1, z)] === 1,
       BambooStalkBlock: (s, x, y, z, L) => tag('supports_bamboo')[L.get(x, y - 1, z)] === 1,
       BaseCoralPlantTypeBlock: (s, x, y, z, L) => sturdy(L.get(x, y - 1, z), 1),
@@ -208,8 +209,7 @@ export class Rules {
   /** FluidState.is(tag) for an encoded fluid value */
   fluidIn(fl: number, tagName: string): boolean {
     if ((fl & 3) === 0) return false;
-    const name = (fl & 3) === 1 ? (fl & 4 ? 'minecraft:water' : 'minecraft:flowing_water') : fl & 4 ? 'minecraft:lava' : 'minecraft:flowing_lava';
-    return (this.fluidTags['minecraft:' + tagName] ?? []).includes(name);
+    return (this.fluidTags['minecraft:' + tagName] ?? []).includes(fluidId(fl));
   }
   /** coverage of one face of a shape: 0 none, 1 partial, 2 full (VoxelShape.getFaceShape) */
   faceCover(shape: number, dir: number): number {
@@ -255,11 +255,7 @@ export class Rules {
     return ((this.info.sturdy[neighbor] >> OPP[dir]) & 1) === 1 || this.faceCover(this.info.collision[neighbor], OPP[dir]) === 2;
   }
   hasRule(s: number): boolean { return this.surv[this.blocks.stateBlock[s]] !== null; }
-  /**
-   * Raw brightness the light engine reports during feature placement. A chunk being decorated is never lit yet: the engine answers 0
-   * where a neighbouring chunk has already initialised its light sections (the usual case while exploring) and 15 where none has
-   * (an isolated chunk). Small mushrooms are the only thing that depends on it. Tests against isolated oracle chunks set this to 15.
-   */
+  /** raw brightness for the rules that ask while nothing is lit (none since 26.4: mushrooms no longer care) */
   genLight = 0;
   // ---------------- fire (FireBlock.igniteOdds and burnOdds, from the game's own table)
   private fireOdds: [Uint8Array, Uint8Array] | null = null;
@@ -300,4 +296,28 @@ export class Rules {
     if (!fn) return true;
     return fn(s, x, y, z, L, light ?? (L.light ? L.light(x, y, z) : this.genLight));
   }
+}
+
+/** the fluid of an encoded fluid value (StateInfo.fluid): water, lava or empty (26.4 has no flowing fluids of their own) */
+export const fluidId = (v: number): string => ((v & 3) === 0 ? 'minecraft:empty' : (v & 3) === 1 ? 'minecraft:water' : 'minecraft:lava');
+/** a property of the fluid state: `source` (true or false) and `level` (1 to 8; 8 for a source) */
+export function fluidProp(v: number, prop: string): string | undefined {
+  if ((v & 3) === 0) return undefined;
+  if (prop === 'source') return v & 4 ? 'true' : 'false';
+  if (prop === 'level') return String(v >> 4);
+  return undefined;
+}
+/** StatePropertiesPredicate against a set of property values (an exact value, or a range of min and max) */
+export function propsMatch(want: Record<string, any> | undefined, get: (k: string) => string | undefined): boolean {
+  if (!want) return true;
+  for (const k in want) {
+    const w = want[k], have = get(k);
+    if (have === undefined) return false;
+    if (typeof w === 'object' && w !== null) {
+      const num = (v: string) => (/^-?\d+$/.test(v) ? +v : v === 'true' ? 1 : v === 'false' ? 0 : v);
+      if (w.min !== undefined && num(have) < num(String(w.min))) return false;
+      if (w.max !== undefined && num(have) > num(String(w.max))) return false;
+    } else if (String(w) !== have) return false;
+  }
+  return true;
 }

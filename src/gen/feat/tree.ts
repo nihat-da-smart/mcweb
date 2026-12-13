@@ -70,7 +70,13 @@ class Tree {
 // ---------------- trunk placers
 type TrunkPlacer = (T: Tree, p: any, h: number, x: number, y: number, z: number) => Attach[];
 const TRUNKS: Record<string, TrunkPlacer> = {
-  straight_trunk_placer: (T, _p, h, x, y, z) => { T.placeBelow(x, y - 1, z); for (let i = 0; i < h; i++) T.placeLog(x, y + i, z); return [attach(x, y + h, z)]; },
+  // (26.4: trunk_width, a square trunk from its north west corner; two wide is a double trunk to the foliage)
+  straight_trunk_placer: (T, p, h, x, y, z) => {
+    const w = p.trunk_width !== undefined ? sampleInt(p.trunk_width, T.r) : 1, a = (w - 1) >> 1, bb = w >> 1;
+    for (let zz = z - a; zz <= z + bb; zz++) for (let xx = x - a; xx <= x + bb; xx++) T.placeBelow(xx, y - 1, zz);
+    for (let i = 0; i < h; i++) for (let zz = z - a; zz <= z + bb; zz++) for (let xx = x - a; xx <= x + bb; xx++) T.placeLog(xx, y + i, zz);
+    return [attach(x - a, y + h, z - a, 0, w === 2)];
+  },
   dark_oak_trunk_placer: (T, _p, h, x, y, z) => {
     const r = T.r, out: Attach[] = [];
     T.placeBelow(x, y - 1, z); T.placeBelow(x + 1, y - 1, z); T.placeBelow(x, y - 1, z + 1); T.placeBelow(x + 1, y - 1, z + 1);
@@ -623,37 +629,41 @@ function sizeAtHeight(ms: any, treeHeight: number, y: number): number {
   if (typeOf(ms) === 'three_layers_feature_size') { if (y < (ms.limit ?? 1)) return ms.lower_size ?? 0; return y >= treeHeight - (ms.upper_limit ?? 1) ? ms.upper_size ?? 1 : ms.middle_size ?? 1; }
   return y < (ms.limit ?? 1) ? ms.lower_size ?? 0 : ms.upper_size ?? 1;
 }
-/** TreeFeature.updateLeaves: assigns leaf distances the way the game does (including its order dependent overestimates) */
+/**
+ * TreeFeature.updateLeaves (26.4): a search out from the logs, a distance at a time, that lowers the distance of the leaves
+ * it reaches (the shape holds the logs, decorations and roots from the start, and what it reached); then the foliage joins
+ * the shape and the blocks at its edge update their shapes
+ */
 function updateLeaves(T: Tree, all: number[]): void {
   const L = T.L, D = T.D, b = D.blocks;
   let x0 = 1e9, y0 = 1e9, z0 = 1e9, x1 = -1e9, y1 = -1e9, z1 = -1e9;
   for (const k of all) { const x = ux(k), y = uy(k), z = uz(k); if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; if (z < z0) z0 = z; if (z > z1) z1 = z; }
   const sx = x1 - x0 + 1, sy = y1 - y0 + 1, sz = z1 - z0 + 1, shape = new Uint8Array(sx * sy * sz);
   const inside = (x: number, y: number, z: number) => x >= x0 && x <= x1 && y >= y0 && y <= y1 && z >= z0 && z <= z1, idx = (x: number, y: number, z: number) => ((x - x0) * sy + (y - y0)) * sz + (z - z0);
+  const logs = T.trunks.toArray();
+  for (const k of logs) shape[idx(ux(k), uy(k), uz(k))] = 1;
   for (const k of T.decorations.toArray()) shape[idx(ux(k), uy(k), uz(k))] = 1;
   for (const k of T.roots.toArray()) shape[idx(ux(k), uy(k), uz(k))] = 1;
-  const sets: JSet[] = []; for (let i = 0; i < 7; i++) sets.push(new JSet());
-  for (const k of T.trunks.toArray()) sets[0].add(k);
-  const prevents = D.tag('prevents_nearby_leaf_decay');
-  let smallest = 0;
-  for (;;) {
-    while (smallest >= 7 || sets[smallest].size > 0) {
-      if (smallest >= 7) { T.D.shapes.updateShapeAtEdge(L, L, L.random, shape, sx, sy, sz, x0, y0, z0); return; }
-      const k = sets[smallest].pop(), x = ux(k), y = uy(k), z = uz(k);
-      if (!inside(x, y, z)) continue;
-      if (smallest !== 0) { const s = L.get(x, y, z); if (b.hasProp(s, 'distance')) L.set(x, y, z, b.with(s, 'distance', String(smallest))); }
-      shape[idx(x, y, z)] = 1;
-      for (let d = 0; d < 6; d++) {
-        const nx = x + DX[d], ny = y + (d === 1 ? 1 : d === 0 ? -1 : 0), nz = z + DZ[d];
-        if (!inside(nx, ny, nz) || shape[idx(nx, ny, nz)]) continue;
-        const s = L.get(nx, ny, nz); let dist: number;
-        if (prevents[s]) dist = 0; else if (b.hasProp(s, 'distance')) dist = +b.get(s, 'distance')!; else continue;
-        const nd = Math.min(dist, smallest + 1);
-        if (nd < 7) { sets[nd].add(pack(nx, ny, nz)); smallest = Math.min(smallest, nd); }
-      }
+  // (LeavesBlock.DISTANCE: only leaves have it, scaffolding's distance is another property)
+  const prevents = D.tag('prevents_nearby_leaf_decay'), leafDist = (s: number) => D.info.isA(b.names[b.stateBlock[s]], 'LeavesBlock');
+  let distance = 0, cur = logs.slice(), next: number[] = [];
+  while (cur.length || next.length) {
+    if (!cur.length) { cur = next; next = []; distance++; }
+    const k = cur.pop()!, x = ux(k), y = uy(k), z = uz(k), nd = distance + 1;
+    for (let d = 0; d < 6; d++) {
+      const nx = x + DX[d], ny = y + (d === 1 ? 1 : d === 0 ? -1 : 0), nz = z + DZ[d];
+      if (!inside(nx, ny, nz) || shape[idx(nx, ny, nz)]) continue;
+      // LeavesBlock.getOptionalDistanceAt: 0 for what keeps leaves alive, the distance of leaves, else none
+      const s = L.get(nx, ny, nz);
+      const existing = prevents[s] ? 0 : leafDist(s) ? +b.get(s, 'distance')! : -1;
+      if (existing < 0 || existing < nd) continue;
+      L.set(nx, ny, nz, b.with(s, 'distance', String(nd)));
+      shape[idx(nx, ny, nz)] = 1;
+      if (nd + 1 < 7) next.push(pack(nx, ny, nz));
     }
-    smallest++;
   }
+  for (const k of T.foliage.toArray()) shape[idx(ux(k), uy(k), uz(k))] = 1;
+  T.D.shapes.updateShapeAtEdge(L, L, L.random, shape, sx, sy, sz, x0, y0, z0);
 }
 // ---------------- root placers
 /** MangroveRootPlacer.placeRoots: (ox, oy, oz) is the tree origin, (tx, ty, tz) the trunk origin above it */

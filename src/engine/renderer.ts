@@ -2,7 +2,7 @@
 import { res, entityUrl, dynamicTextures } from './resourcepacks';
 import { PostEffects } from './postchain';
 import { translateGlsl, linkProgram } from './glsl';
-import { aabbVisible, frustumPlanes, mul, perspective, program, rotX, rotY, rotZ, scale, translate, uniforms, viewRot, Mat, ident } from './gl';
+import { aabbVisible, frustumPlanes, invert, mul, perspective, program, rotX, rotY, rotZ, scale, translate, uniforms, viewRot, Mat, ident } from './gl';
 import { EntityBatch, CULL, DECAL, SHADOW, SWIRL, PARTICLE, END_PORTAL, END_GATEWAY, RAYS, SEE_THROUGH, NAME, GLINT, WATER_MASK, OV_HURT, OV_WHITE } from './geom';
 import type { Chunk, MeshSink } from './world';
 import { Atlas, type AtlasImage } from './atlas';
@@ -16,7 +16,40 @@ const STRIDE = 28;
 /** a program of a resource pack's shaders, and where its uniforms are */
 interface PackProgram { p: WebGLProgram; loc: Record<string, WebGLUniformLocation | null> }
 /** what the game's terrain shaders read: Projection, TerrainUniform, Fog, Globals, ChunkSection and the samplers */
-const PACK_TERRAIN_UNIFORMS = ['ProjMat', 'ModelViewMat', 'TextureSize', 'FogColor', 'FogEnvironmentalStart', 'FogEnvironmentalEnd', 'FogRenderDistanceStart', 'FogRenderDistanceEnd', 'FogSkyEnd', 'FogCloudsEnd', 'CameraBlockPos', 'GlintAlpha', 'CameraOffset', 'GameTime', 'ScreenSize', 'MenuBlurRadius', 'UseRgss', 'ChunkPosition', 'ChunkVisibility', 'Sampler0', 'Sampler2'];
+const PACK_TERRAIN_UNIFORMS = ['ProjMat', 'ModelViewMat', 'TextureSize', 'FogColor', 'FogEnvironmentalStart', 'FogEnvironmentalEnd', 'FogRenderDistanceStart', 'FogRenderDistanceEnd', 'FogSkyEnd', 'FogCloudsEnd', 'CameraBlockPos', 'GlintAlpha', 'CameraOffset', 'GameTime', 'ScreenSize', 'MenuBlurRadius', 'UseRgss', 'ChunkPosition', 'ChunkVisibility', 'Sampler0', 'Sampler2', 'SkySampler'];
+/**
+ * The terrain's vertex shader as WebGL can run it: 26.4's reads the chunks' packed vertices out of a texture buffer
+ * (decodeVertex from TerrainVertexBuffer), which WebGL 2 has not, so a pack's fragment shader is given 26.3's, from the
+ * vertex attributes, with the same outputs and 26.4's light coordinate (sample_lightmap with the coordinate over 255)
+ */
+const packTerrainVs = (lightOver255: boolean) => `#version 330
+#include <minecraft:fog.glsl>
+#include <minecraft:globals.glsl>
+#include <minecraft:projection.glsl>
+#include <minecraft:sample_lightmap.glsl>
+#include <minecraft:terrainglobals.glsl>
+#include <minecraft:chunksection.glsl>
+layout(location = 0) in vec3 Position;
+layout(location = 1) in vec4 Color;
+layout(location = 2) in vec2 UV0;
+layout(location = 3) in ivec2 UV2;
+uniform sampler2D Sampler2;
+layout(location = 0) out float sphericalVertexDistance;
+layout(location = 1) out float cylindricalVertexDistance;
+layout(location = 2) out vec4 vertexColor;
+layout(location = 3) out vec2 texCoord0;
+layout(location = 4) out float chunkVisibility;
+void main() {
+    vec3 pos = Position + (ChunkPosition - CameraBlockPos) + CameraOffset;
+    gl_Position = ProjMat * ModelViewMat * vec4(pos, 1.0);
+    sphericalVertexDistance = fog_spherical_distance(pos);
+    cylindricalVertexDistance = fog_cylindrical_distance(pos);
+    vertexColor = Color * sample_lightmap(Sampler2, ${lightOver255 ? 'vec2(UV2) / 255.0' : 'UV2'});
+    texCoord0 = UV0;
+    const float chunkFullyVisibleRange = 16.0;
+    float dist = length(pos);
+    chunkVisibility = mix(1.0, ChunkVisibility, clamp((dist - chunkFullyVisibleRange) / chunkFullyVisibleRange, 0.0, 1.0));
+}`;
 export class GLMesh {
   constructor(private gl: WebGL2RenderingContext, public vao: WebGLVertexArrayObject, public buf: WebGLBuffer, public count: number) {}
   free() { this.gl.deleteVertexArray(this.vao); this.gl.deleteBuffer(this.buf); }
@@ -35,7 +68,8 @@ void main() {
   vSph = length(pos); vCyl = max(length(pos.xz), abs(pos.y));
   // terrain.vsh: a chunk fading in is whole within 16 blocks, and as faded as it is from 32 on
   vVis = mix(1.0, uChunkVis, clamp((vSph - 16.0) / 16.0, 0.0, 1.0));
-  vec2 lm = clamp(aLight / 256.0 + 0.5 / 16.0, vec2(0.5 / 16.0), vec2(15.5 / 16.0));
+  // (sample_lightmap.glsl, 26.4: the light coordinate over 255)
+  vec2 lm = clamp(aLight / 255.0 + 0.5 / 16.0, vec2(0.5 / 16.0), vec2(15.5 / 16.0));
   vec4 lc = texture(uLightmap, lm);
   // entity.fsh: mix(overlay.rgb, texture * colour, overlay.a) and then the light map; uOverlay.a is the share of the overlay
   vColor = aColor * lc; vColor.rgb *= 1.0 - uOverlay.a; vAdd = uOverlay.rgb * uOverlay.a * lc.rgb;
@@ -44,6 +78,8 @@ void main() {
 const TERRAIN_FS = `#version 300 es
 precision highp float;
 uniform sampler2D uAtlas; uniform float uCutout; uniform sampler2D uMask; uniform float uDissolve; uniform float uSolidLeaves;
+/** (26.4) the chunks drawn with improved fog (1), and the sky drawn behind them (SkySampler) */
+uniform int uImprovedFog; uniform sampler2D uSky;
 /** the chunks' sampling (texture_sampling.glsl): 0 the texture as it is (everything else drawn with this), 1 sampleNearest, 2 sampleRGSS; the atlas's size */
 uniform int uSampling; uniform vec2 uTexSize;
 in vec2 vUV; in vec4 vColor; in vec3 vAdd; in float vSph; in float vCyl; in float vVis; out vec4 o;
@@ -88,6 +124,18 @@ void main() {
   // (the terrain's solid leaves, their vertices' alpha 254: drawn whole, ModelBlockRenderer.forceOpaque)
   else if (uSolidLeaves > 0.5 && vColor.a < 0.999) c.a = 1.0;
   else if (c.a < uCutout) discard;
+  // terrain.fsh (26.4) with IMPROVED_FOG: the far terrain fades into the sky behind it, the fog's colour giving way to the sky
+  // as the render distance's fog (or the last tenth of the environment's) sets in, and a chunk fading in comes out of the sky
+  if (uImprovedFog == 1) {
+    float env = linFog(vSph, uFog.x, uFog.y), rd = linFog(vCyl, uFog.z, uFog.w);
+    float fogValue = max(env, rd), bgFog = max(smoothstep(0.9, 1.0, env), rd);
+    vec3 col = c.rgb + vAdd;
+    if (bgFog > 0.0 || vVis < 1.0) {
+      vec3 bg = texelFetch(uSky, ivec2(gl_FragCoord.xy), 0).rgb;
+      o = vec4(mix(bg, mix(col, mix(uFogColor.rgb, bg, bgFog), fogValue), vVis), c.a);
+    } else o = vec4(mix(col, uFogColor.rgb, fogValue), c.a);
+    return;
+  }
   // terrain.fsh: a chunk fading in comes out of the fog's colour
   c = mix(vec4(uFogColor.rgb, uFogColor.a * c.a), c, vVis);
   o = vec4(applyFog(c.rgb + vAdd, vSph, vCyl), c.a);
@@ -161,6 +209,8 @@ void main() {
   for (int i = 0; i < 16; i++) { if (i >= uLayers) break; c += textureProj(uPortal, vProj * portalLayer(float(i + 1))).rgb * COLORS[i]; }
   o = vec4(applyFog(c, vSph, vCyl), 1.0);
 }`;
+/** the texture unit of the sky behind the chunks (improved fog) */
+const SKY_UNIT = 6;
 const SKY_VS = `#version 300 es
 layout(location=0) in vec3 aPos; layout(location=1) in vec4 aColor; layout(location=2) in vec2 aUV;
 uniform mat4 uMVP; out float vSph; out float vCyl; out vec4 vColor; out vec2 vUV;
@@ -175,6 +225,28 @@ void main() {
   else if (uMode == 1) { o = vColor * uColor; }
   else { o = texture(uTex, vUV) * uColor; }
 }`;
+/**
+ * sky_occluder (26.4): over the whole screen, the fog's colour as thick as the view's angle below the horizon is past the
+ * start and end angles (smoothstep), the direction of each pixel unprojected through the camera's rotation and projection
+ */
+const OCCLUDER_VS = `#version 300 es
+layout(location=0) in vec2 aPos; out vec2 vNdc;
+void main() { gl_Position = vec4(aPos, 0.0, 1.0); vNdc = aPos; }`;
+const OCCLUDER_FS = `#version 300 es
+precision highp float;
+uniform mat4 uInvPV; uniform vec4 uColor; uniform vec2 uAngles; in vec2 vNdc; out vec4 o;
+vec3 unproject(vec4 p) { vec4 u = uInvPV * p; return u.xyz / u.w; }
+void main() {
+  vec3 dir = normalize(unproject(vec4(vNdc, 1.0, 1.0)) - unproject(vec4(vNdc, -1.0, 1.0)));
+  float angle = degrees(asin(clamp(dir.y, -1.0, 1.0)));
+  // (smoothstep with the edges the other way round, as the game's GPUs take it)
+  float t = clamp((angle - uAngles.x) / (uAngles.y - uAngles.x), 0.0, 1.0);
+  o = vec4(uColor.rgb, t * t * (3.0 - 2.0 * t));
+}`;
+/** blit_screen: a texture over the whole screen (the sky drawn apart for improved fog) */
+const SKY_BLIT_FS = `#version 300 es
+precision highp float; uniform sampler2D uTex; in vec2 vNdc; out vec4 o;
+void main() { o = texelFetch(uTex, ivec2(gl_FragCoord.xy), 0); }`;
 const PANO_VS = `#version 300 es
 layout(location=0) in vec3 aPos; uniform mat4 uMVP; out vec3 vDir; void main() { gl_Position = uMVP * vec4(aPos, 1.0); vDir = aPos; }`;
 const PANO_FS = `#version 300 es
@@ -257,8 +329,9 @@ export interface Frame {
   /** the end portal's stars over the whole picture (the screen in front asks for them) */
   portalScreen?: boolean;
   /** 0 air, 1 water, 2 lava */
-  eyeFluid: number; waterVision: number; /** GameRenderer.getNightVisionScale (0 without night vision) and getDarkenWorldAmount (a boss that darkens the world) */ nightVision?: number; darken?: number; /** the camera is a spectator's */ spectator?: boolean; outline: number[][] | null; underHorizon: boolean; roll?: Mat | null;
+  eyeFluid: number; waterVision: number; /** GameRenderer.getNightVisionScale (0 without night vision) and getDarkenWorldAmount (a boss that darkens the world) */ nightVision?: number; darken?: number; /** the camera is a spectator's */ spectator?: boolean; outline: number[][] | null; roll?: Mat | null;
   /** the lowest y of the dimension (the void darkens the view below it) */
+  /** (26.4 SkyRenderer.isBelowMinY) the player's eyes, wherever the camera is */ playerEyeY?: number;
   minY?: number; /** ClientLevelData.isFlat: the horizon at the bottom of the world and the void's darkness only in its last block */ flat?: boolean;
   /** BlindnessFogEnvironment: the ticks of blindness left (-1 for ever), when the camera's player is blind */
   blind?: number | null;
@@ -307,12 +380,18 @@ export class Renderer implements MeshSink {
    * their uniform blocks set as uniforms. The rest is drawn as the port draws it.
    */
   private packTerrain: { solid: PackProgram; trans: PackProgram } | null = null;
+  /** the pack's terrain shaders the programs were made from, and whether with improved fog (IMPROVED_FOG) */
+  private packTerrainSrc: { vs: string | null; fs: string | null; includes: Record<string, string> } | null = null; private packTerrainImproved = false;
   setTerrainShaders(s: { vs: string | null; fs: string | null; includes: Record<string, string> } | null) {
     const gl = this.gl;
     if (this.packTerrain) { gl.deleteProgram(this.packTerrain.solid.p); gl.deleteProgram(this.packTerrain.trans.p); this.packTerrain = null; }
+    this.packTerrainSrc = s; this.packTerrainImproved = this.improvedFog;
     if (!s || !s.vs || !s.fs) return;
+    // (26.4's own vertex shader, or one made from it, reads a texture buffer: 26.3's from the attributes in its place)
+    const vsSrc = /\bTerrainVertexBuffer\b|\bdecodeVertex\s*\(/.test(s.vs) ? packTerrainVs(/sample_lightmap\s*\(\s*sampler2D\s+\w+\s*,\s*vec2\b/.test(s.includes['minecraft:sample_lightmap.glsl'] ?? '')) : s.vs;
     const make = (cutout: string): PackProgram | null => {
-      const v = translateGlsl(s.vs!, s.includes, { ALPHA_CUTOUT: cutout }, true), f = translateGlsl(s.fs!, s.includes, { ALPHA_CUTOUT: cutout }, true);
+      const defs: Record<string, string> = { ALPHA_CUTOUT: cutout }; if (this.improvedFog) defs.IMPROVED_FOG = '';
+      const v = translateGlsl(vsSrc, s.includes, defs, true), f = translateGlsl(s.fs!, s.includes, defs, true);
       const p = linkProgram(gl, v.src, f.src, { Position: 0, UV0: 1, Color: 2, UV2: 3 }, 'resource pack terrain shader'); if (!p) return null;
       const loc: Record<string, WebGLUniformLocation | null> = {};
       for (const n of PACK_TERRAIN_UNIFORMS) loc[n] = gl.getUniformLocation(p, n);
@@ -334,7 +413,7 @@ export class Renderer implements MeshSink {
     gl.uniform3f(L.CameraBlockPos, cb[0], cb[1], cb[2]); gl.uniform3f(L.CameraOffset, cb[0] - g.cam[0], cb[1] - g.cam[1], cb[2] - g.cam[2]);
     gl.uniform1f(L.GameTime, g.time); gl.uniform1f(L.GlintAlpha, 1); gl.uniform2f(L.ScreenSize, g.w, g.h); gl.uniform1i(L.MenuBlurRadius, g.blur);
     gl.uniform1i(L.UseRgss, this.atlas.padded && this.textureFiltering === 'rgss' ? 1 : 0);
-    gl.uniform1i(L.Sampler0, 0); gl.uniform1i(L.Sampler2, 1);
+    gl.uniform1i(L.Sampler0, 0); gl.uniform1i(L.Sampler2, 1); gl.uniform1i(L.SkySampler, SKY_UNIT);
   }
   setClouds(img: HTMLImageElement | null) { this.clouds = new Clouds(this.gl, img); this.clouds.range = this.cloudRange; }
   /** the cloud range option (chunks), kept for clouds made again */
@@ -626,6 +705,8 @@ export class Renderer implements MeshSink {
   private sky: WebGLProgram; private su: Record<string, WebGLUniformLocation | null>;
   private line: WebGLProgram; private lu: Record<string, WebGLUniformLocation | null>;
   private lightTex: WebGLTexture; private lightData = new Uint8Array(16 * 16 * 4);
+  /** the light map as last made (block light across, sky light up the rows; the debug screen shows it) */
+  lightmapData(): Uint8Array { return this.lightData; }
   private celestial: WebGLTexture | null = null;
   private skyVao!: WebGLVertexArrayObject; private skyBuf!: WebGLBuffer; private skyRanges: Record<string, [number, number]> = {};
   private lineVao!: WebGLVertexArrayObject; private lineBuf!: WebGLBuffer;
@@ -636,6 +717,27 @@ export class Renderer implements MeshSink {
   renderDist = 8; tris = 0; drawn = 0;
   /** CloudStatus from the options: off, fast or fancy */
   cloudStatus = 'fancy';
+  /** (26.4) Options.improvedFog: the sky drawn apart first (the "sky" target) and the far chunks faded into it */
+  improvedFog = true; private improvedNow = false;
+  /** the sky occluder (26.4) and the sky's blit, with the triangle that covers the screen */
+  private occluder!: WebGLProgram; private occU!: Record<string, WebGLUniformLocation | null>;
+  private skyBlit!: WebGLProgram; private sbu!: Record<string, WebGLUniformLocation | null>; private screenTri!: WebGLVertexArrayObject;
+  /** the "sky" target of improved fog: its framebuffer, colour texture and size */
+  private skyTarget: { fb: WebGLFramebuffer; tex: WebGLTexture; w: number; h: number } | null = null;
+  /** LevelTargetBundle.sky: an RGBA8 texture as big as the screen, made again when the screen's size changes */
+  private ensureSkyTarget(w: number, h: number) {
+    const gl = this.gl;
+    if (this.skyTarget && this.skyTarget.w === w && this.skyTarget.h === h) return this.skyTarget;
+    if (this.skyTarget) { gl.deleteFramebuffer(this.skyTarget.fb); gl.deleteTexture(this.skyTarget.tex); }
+    const tex = gl.createTexture()!; gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    for (const p of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, p, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    const fb = gl.createFramebuffer()!; gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+    // (not left on the active unit: drawing into it while a program's sampler could read it is a feedback loop)
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    return (this.skyTarget = { fb, tex, w, h });
+  }
   private pano: { prog: WebGLProgram; mvp: WebGLUniformLocation | null; tex: WebGLTexture; vao: WebGLVertexArrayObject } | null = null;
   get hasPanorama() { return this.pano !== null; }
   /** title screen cube map: images are panorama_0..5; face order of CubeMapTexture is +X=_1, -X=_3, +Y=_5, -Y=_4, +Z=_0, -Z=_2 */
@@ -788,11 +890,17 @@ export class Renderer implements MeshSink {
     if (!gl) throw new Error('WebGL2 is not available');
     this.gl = gl;
     this.atlas = new Atlas(gl, info, atlasImg, animImg); this.atlas.setMipLevels(this.mipLevels);
-    this.terrain = program(gl, TERRAIN_VS, TERRAIN_FS); this.tu = uniforms(gl, this.terrain, ['uProj', 'uView', 'uOffset', 'uLightmap', 'uAtlas', 'uCutout', 'uFogColor', 'uFog', 'uOverlay', 'uMask', 'uDissolve', 'uChunkVis', 'uSolidLeaves', 'uSampling', 'uTexSize']);
-    gl.useProgram(this.terrain); gl.uniform1f(this.tu.uChunkVis, 1); gl.uniform1f(this.tu.uSolidLeaves, 0); gl.uniform1i(this.tu.uSampling, 0);
+    this.terrain = program(gl, TERRAIN_VS, TERRAIN_FS); this.tu = uniforms(gl, this.terrain, ['uProj', 'uView', 'uOffset', 'uLightmap', 'uAtlas', 'uCutout', 'uFogColor', 'uFog', 'uOverlay', 'uMask', 'uDissolve', 'uChunkVis', 'uSolidLeaves', 'uSampling', 'uTexSize', 'uImprovedFog', 'uSky']);
+    gl.useProgram(this.terrain); gl.uniform1f(this.tu.uChunkVis, 1); gl.uniform1f(this.tu.uSolidLeaves, 0); gl.uniform1i(this.tu.uSampling, 0); gl.uniform1i(this.tu.uImprovedFog, 0); gl.uniform1i(this.tu.uSky, SKY_UNIT);
     this.anisotropy = gl.getExtension('EXT_texture_filter_anisotropic');
     dynamicTextures.get = (n) => this.dynamicPixels(n);
     this.sky = program(gl, SKY_VS, SKY_FS); this.su = uniforms(gl, this.sky, ['uMVP', 'uColor', 'uMode', 'uTex', 'uFogColor', 'uFog']);
+    this.occluder = program(gl, OCCLUDER_VS, OCCLUDER_FS); this.occU = uniforms(gl, this.occluder, ['uInvPV', 'uColor', 'uAngles']);
+    this.skyBlit = program(gl, OCCLUDER_VS, SKY_BLIT_FS); this.sbu = uniforms(gl, this.skyBlit, ['uTex']);
+    // (fullscreen_triangle.glsl: one triangle over the screen)
+    this.screenTri = gl.createVertexArray()!; gl.bindVertexArray(this.screenTri);
+    const tb = gl.createBuffer()!; gl.bindBuffer(gl.ARRAY_BUFFER, tb); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0); gl.bindVertexArray(null);
     this.line = program(gl, LINE_VS, LINE_FS); this.lu = uniforms(gl, this.line, ['uMVP', 'uColor']);
     this.lightTex = gl.createTexture()!;
     gl.bindTexture(gl.TEXTURE_2D, this.lightTex);
@@ -821,7 +929,8 @@ export class Renderer implements MeshSink {
     const vert = (x: number, y: number, z: number, r = 1, g = 1, b = 1, a = 1, u = 0, w = 0) => { v.push(x, y, z, r, g, b, a, u, w); n++; };
     const fan = (pts: number[][]) => { for (let i = 1; i + 1 < pts.length; i++) for (const p of [pts[0], pts[i], pts[i + 1]]) vert(p[0], p[1], p[2], p[3] ?? 1, p[4] ?? 1, p[5] ?? 1, p[6] ?? 1); };
     const disc = (yy: number) => { const x = Math.sign(yy) * 512, pts = [[0, yy, 0]]; for (let i = -180; i <= 180; i += 45) pts.push([x * Math.cos((i * Math.PI) / 180), yy, 512 * Math.sin((i * Math.PI) / 180)]); fan(pts); };
-    range('top', () => disc(16)); range('bottom', () => disc(-16));
+    // (26.4: no dark disc under the horizon any more, the sky occluder instead)
+    range('top', () => disc(16));
     range('sunrise', () => { const pts = [[0, 100, 0, 1, 1, 1, 1]]; for (let i = 0; i <= 16; i++) { const a = (i * Math.PI * 2) / 16, s = Math.sin(a), c = Math.cos(a); pts.push([s * 120, c * 120, -c * 40, 1, 1, 1, 0]); } fan(pts); });
     const quad = (u0: number, v0: number, u1: number, v1: number, flip: boolean) => {
       const P = flip ? [[-1, -1, u1, v1], [1, -1, u0, v1], [1, 1, u0, v0], [-1, 1, u1, v0]] : [[-1, -1, u0, v0], [1, -1, u1, v0], [1, 1, u1, v1], [-1, 1, u0, v1]];
@@ -885,6 +994,9 @@ export class Renderer implements MeshSink {
     if (!this.shownAt.has(c)) this.shownAt.set(c, performance.now());
   }
   drop(c: Chunk) { const m = this.meshes.get(c); if (m) { m.solid?.free(); m.trans?.free(); this.meshes.delete(c); } this.shownAt.delete(c); }
+  /** the chunks drawn in the last frame (LevelRenderer.visibleSections), and whether a chunk's mesh has anything in it */
+  visibleChunks = new Set<Chunk>();
+  hasGeometry(c: Chunk): boolean { const m = this.meshes.get(c); return !!m && (!!m.solid || !!m.trans); }
   /** when each chunk's mesh first came (the chunk fade) */
   private shownAt = new Map<Chunk, number>();
   /** the chunk fade option, in seconds */
@@ -903,6 +1015,8 @@ export class Renderer implements MeshSink {
    */
   private chunkSampling(on: boolean) {
     const gl = this.gl;
+    // (the chunks, and only they, fade into the sky with improved fog: terrain.fsh; the rest keeps the plain fog)
+    gl.uniform1i(this.tu.uImprovedFog, on && this.improvedNow ? 1 : 0);
     if (!on || !this.atlas.padded) { gl.bindSampler(0, null); gl.uniform1i(this.tu.uSampling, 0); return; }
     const aniso = this.textureFiltering === 'anisotropic' && this.anisotropy ? Math.max(1, Math.min(this.maxAnisotropy, gl.getParameter(this.anisotropy.MAX_TEXTURE_MAX_ANISOTROPY_EXT) as number)) : 1;
     const key = aniso + '';
@@ -998,13 +1112,22 @@ export class Renderer implements MeshSink {
     const pv = mul(proj, view);
 
     // ---- sky
+    // LevelRenderer.shouldRenderSky: none in lava or powder snow, blinded or in darkness (doesMobEffectBlockSky), or while a
+    // boss bar makes fog; with improved fog (26.4) it is drawn apart, into the sky target cleared to the fog's colour, and
+    // then laid behind the world
+    const skyOn = f.eyeFluid !== 2 && f.eyeFluid !== 3 && !(f.blind !== undefined && f.blind !== null) && f.darkness === undefined && !f.bossFog;
+    const improved = this.improvedFog, mainFb = gl.getParameter(gl.FRAMEBUFFER_BINDING) as WebGLFramebuffer | null;
+    this.improvedNow = improved;
+    // (a pack's terrain shader made again with or without IMPROVED_FOG when the option changed)
+    if (this.packTerrainSrc && this.packTerrainImproved !== improved) this.setTerrainShaders(this.packTerrainSrc);
+    if (improved) { gl.bindFramebuffer(gl.FRAMEBUFFER, this.ensureSkyTarget(w, h).fb); gl.viewport(0, 0, w, h); gl.clear(gl.COLOR_BUFFER_BIT); }
     gl.disable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.depthMask(false);
     gl.useProgram(this.sky); gl.bindVertexArray(this.skyVao);
     gl.uniform4f(this.su.uFogColor, fogCol[0], fogCol[1], fogCol[2], 1); gl.uniform4f(this.su.uFog, 0, skyEnd, skyEnd, skyEnd);
     const drawSky = (name: string, m: Mat, mode: number, col: number[]) => { const r = this.skyRanges[name]; gl.uniformMatrix4fv(this.su.uMVP, false, m); gl.uniform1i(this.su.uMode, mode); gl.uniform4f(this.su.uColor, col[0], col[1], col[2], col[3] ?? 1); gl.drawArrays(gl.TRIANGLES, r[0], r[1]); };
     // the End's sky: its texture tiled over a box around the camera, in dark grey (SkyRenderer.renderEndSky)
     // (GameRenderer: no sky at all while a boss bar makes fog)
-    if (f.eyeFluid === 0 && env.skybox === 'end' && !f.bossFog) {
+    if (skyOn && env.skybox === 'end') {
       const t = this.repeatTexture('_env/end_sky');
       if (t) { gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, t); gl.uniform1i(this.su.uTex, 0); drawSky('endsky', pv, 2, [40 / 255, 40 / 255, 40 / 255, 1]); gl.disable(gl.BLEND); }
       // SkyRenderer.renderEndFlash: its picture 100 blocks out and 120 across, added on with its intensity
@@ -1018,7 +1141,7 @@ export class Renderer implements MeshSink {
       }
     }
     // the overworld's sky; the Nether has none (DimensionType.skybox)
-    if (f.eyeFluid === 0 && env.skybox === 'overworld' && !f.bossFog) {
+    if (skyOn && env.skybox === 'overworld') {
       const skyC = env.get('visual/sky_color', pt) as number[];
       gl.disable(gl.BLEND);
       drawSky('top', pv, 0, [skyC[0], skyC[1], skyC[2], 1]);
@@ -1043,7 +1166,22 @@ export class Renderer implements MeshSink {
       const sb = env.get('visual/star_brightness', pt) as number;
       if (sb > 0) drawSky('stars', mul(base, rotX(((env.get('visual/star_angle', pt) as number) * Math.PI) / 180)), 1, [sb, sb, sb, sb]);
       gl.disable(gl.BLEND);
-      if (f.underHorizon) drawSky('bottom', mul(pv, translate(0, 12, 0)), 0, [0, 0, 0, 1]);
+      // SkyRenderer.renderSkyOccluder (26.4, visual/has_sky_occluder): the fog's colour from the start angle to the end angle
+      // below (15 to 10 degrees up under the bottom of the world, 40 to 20 under water, else 1 to 8 below the horizon)
+      if (env.get('visual/has_sky_occluder', pt)) {
+        const [a0, a1] = (f.playerEyeY ?? f.y) < (f.minY ?? -64) ? [15, 10] : f.eyeFluid === 1 ? [40, 20] : [-1, -8];
+        gl.useProgram(this.occluder); gl.bindVertexArray(this.screenTri);
+        gl.uniformMatrix4fv(this.occU.uInvPV, false, invert(pv)); gl.uniform4f(this.occU.uColor, fogCol[0], fogCol[1], fogCol[2], 1); gl.uniform2f(this.occU.uAngles, a0, a1);
+        gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        gl.disable(gl.BLEND); gl.bindVertexArray(null);
+      }
+    }
+    // (LevelRenderer.blitSky: the sky behind the world; the chunks also read it)
+    if (improved) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, mainFb); gl.viewport(0, 0, w, h);
+      gl.activeTexture(gl.TEXTURE0 + SKY_UNIT); gl.bindTexture(gl.TEXTURE_2D, this.skyTarget!.tex); gl.activeTexture(gl.TEXTURE0);
+      if (skyOn && env.skybox !== 'none') { gl.useProgram(this.skyBlit); gl.uniform1i(this.sbu.uTex, SKY_UNIT); gl.bindVertexArray(this.screenTri); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.bindVertexArray(null); }
     }
 
     // ---- terrain
@@ -1067,7 +1205,7 @@ export class Renderer implements MeshSink {
       vis.push({ c, m, ox, oz, d: (ox + 8) * (ox + 8) + (oz + 8) * (oz + 8) });
     }
     vis.sort((a, b) => a.d - b.d);
-    this.tris = 0; this.drawn = vis.length;
+    this.tris = 0; this.drawn = vis.length; this.visibleChunks = new Set(vis.map((v) => v.c));
     gl.disable(gl.BLEND); gl.uniform1f(this.tu.uCutout, 0.5);
     const now = performance.now(); gl.uniform1f(this.tu.uSolidLeaves, 1); this.chunkSampling(true);
     this.frameTime = f.portalTime ?? 0;

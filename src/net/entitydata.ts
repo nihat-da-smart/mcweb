@@ -19,6 +19,8 @@ const PARTICLE_OPTIONS: Record<string, string> = {
   block: 'state', block_marker: 'state', falling_dust: 'state', dust_pillar: 'state', block_crumble: 'state',
   geyser: 'int', geyser_plume: 'int', geyser_base: 'int_float', geyser_poof: 'int_float',
   dragon_breath: 'float', sculk_charge: 'float', dust: 'int_float', dust_color_transition: 'int_int_float',
+  // (26.4: WaterCurrentDownParticleOptions.radius, BubbleColumnUpParticleOptions.popChance)
+  current_down: 'float', bubble_column_up: 'float',
   effect: 'int_float', instant_effect: 'int_float', entity_effect: 'int', tinted_leaves: 'int', flash: 'int',
   item: 'item', vibration: 'vibration', trail: 'trail', shriek: 'varint',
 };

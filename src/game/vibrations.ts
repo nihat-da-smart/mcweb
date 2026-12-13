@@ -32,10 +32,13 @@ const DEFAULT_TAGS: Record<string, string[]> = {
 };
 
 /**
- * a source that is not alive: a projectile (Projectile.getOwner), a dropped item (ItemEntity.getOwner; wool dampens) or a
- * vehicle (getControllingPassenger) that set an event off
+ * a source that is not alive: a projectile (Projectile.getOwner), a dropped item (ItemEntity.getOwner; wool dampens), a
+ * vehicle (getControllingPassenger) that set an event off, or (26.4) an item frame, painting, cushion or armour stand that
+ * died, with whoever hurt it last (SculkShriekerBlockEntity.getLastDamagingEntity) as its owner
  */
-export interface GThing { thing: 'projectile' | 'item' | 'vehicle'; owner: Target | null; dampens?: boolean; gone?: () => boolean }
+export interface GThing { thing: 'projectile' | 'item' | 'vehicle' | 'attached'; owner: Target | null; dampens?: boolean; gone?: () => boolean }
+/** SculkShriekerBlockEntity.getLastDamagingEntity (26.4): who is behind a vibration (the breaker of a frame or a stand) */
+export const responsible = (s: GSource | null | undefined): Target | null => (!s ? null : isLiving(s) ? s : s.thing === 'attached' ? s.owner : null);
 /** GameEvent.Context.sourceEntity: a living thing (a mob or the player), or a projectile or dropped item with its owner */
 export type GSource = Target | GThing;
 export const isLiving = (s: GSource | null | undefined): s is Target => !!s && 'isPlayer' in s;

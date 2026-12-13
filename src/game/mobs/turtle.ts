@@ -50,7 +50,7 @@ export class Turtle extends Mob {
     super.aiStep();
     if (this.alive && this.layingEgg && this.layEggCounter >= 1 && this.layEggCounter % 5 === 0) {
       const x = Math.floor(this.x), y = Math.floor(this.y), z = Math.floor(this.z);
-      if (this.isSand(x, y - 1, z)) { this.world.breakEffect(x, y, z, this.world.getState(x, y - 1, z)); this.gameEvent('entity_action'); }
+      if (this.isSand(x, y - 1, z)) { this.world.breakEffect(x, y, z, this.world.getState(x, y - 1, z), !!this.data.silent); this.gameEvent('entity_action'); }
     }
   }
   /** Turtle.travelInWater: a stronger stroke than other swimmers, and it sinks slowly unless it is after something or nearly home */
@@ -180,7 +180,8 @@ class TurtleLayEggGoal extends MoveToBlockGoal {
     if (m.layEggCounter < 1) m.setLayingEgg(true);
     else if (m.layEggCounter > this.delay(200)) {
       const w = m.world, x = Math.floor(m.x), y = Math.floor(m.y), z = Math.floor(m.z);
-      w.sound('entity.turtle.lay_egg', x + 0.5, y + 0.5, z + 0.5, 0.3, 0.9 + Math.random() * 0.2);
+      // (26.4: not from a silent turtle)
+      if (!m.data.silent) w.sound('entity.turtle.lay_egg', x + 0.5, y + 0.5, z + 0.5, 0.3, 0.9 + Math.random() * 0.2);
       const ex = this.pos[0], ey = this.pos[1] + 1, ez = this.pos[2];
       const egg = w.blocks.with(w.blocks.id('turtle_egg'), 'eggs', String(m.rnd.int(4) + 1));
       w.setBlock(ex, ey, ez, egg);
@@ -276,12 +277,13 @@ export class ZombieAttackTurtleEggGoal extends MoveToBlockGoal {
     }
     if (this.sinceReached % 2 === 0) {
       m.vy = -0.3;
-      if (this.sinceReached % 6 === 0) w.sound('entity.zombie.destroy_egg', this.pos[0] + 0.5, this.pos[1] + 0.5, this.pos[2] + 0.5, 0.5, 0.9 + m.rnd.float() * 0.2);
+      // (26.4: not from a silent zombie, nor the egg's breaking below)
+      if (this.sinceReached % 6 === 0 && !m.data.silent) w.sound('entity.zombie.destroy_egg', this.pos[0] + 0.5, this.pos[1] + 0.5, this.pos[2] + 0.5, 0.5, 0.9 + m.rnd.float() * 0.2);
     }
     if (this.sinceReached > 60) {
       w.removeBlock?.(egg[0], egg[1], egg[2]);
       for (let i = 0; i < 20; i++) w.particle('poof', egg[0] + 0.5, egg[1], egg[2] + 0.5, m.rnd.gaussian() * 0.02, m.rnd.gaussian() * 0.02, m.rnd.gaussian() * 0.02);
-      w.sound('entity.turtle.egg_break', egg[0] + 0.5, egg[1] + 0.5, egg[2] + 0.5, 0.7, 0.9 + Math.random() * 0.2);
+      if (!m.data.silent) w.sound('entity.turtle.egg_break', egg[0] + 0.5, egg[1] + 0.5, egg[2] + 0.5, 0.7, 0.9 + Math.random() * 0.2);
     }
     this.sinceReached++;
   }

@@ -24,6 +24,9 @@ export class Connection {
   onClose: (reason: string) => void = () => {};
   /** bytes in and out, for the debug screen */
   bytesIn = 0; bytesOut = 0;
+  /** Connection.getAverageSentPackets and getAverageReceivedPackets: the packets of a second, smoothed (the debug screen) */
+  averageSent = 0; averageReceived = 0;
+  private sentPackets = 0; private receivedPackets = 0; private tickCount = 0;
   private threshold = -1;
   private buf = new Uint8Array(1 << 16); private start = 0; private end = 0;
   private closed = false;
@@ -41,8 +44,12 @@ export class Connection {
       ws.onopen = () => ws.send(JSON.stringify({ host, port }));
       ws.onmessage = (ev) => {
         if (typeof ev.data === 'string') {
-          let msg: { ok?: boolean; closed?: string } = {}; try { msg = JSON.parse(ev.data); } catch { /* not JSON */ }
-          if (msg.ok && !settled) { settled = true; clearTimeout(timer); resolve(conn); return; }
+          let msg: { ok?: boolean; closed?: string; host?: string; port?: number } = {}; try { msg = JSON.parse(ev.data); } catch { /* not JSON */ }
+          if (msg.ok && !settled) {
+            settled = true; clearTimeout(timer);
+            if (typeof msg.host === 'string' && typeof msg.port === 'number') conn.resolved = { host: msg.host, port: msg.port };
+            resolve(conn); return;
+          }
           if (msg.closed !== undefined) { if (!settled) { settled = true; clearTimeout(timer); reject(new Error(msg.closed)); } else conn.ended(msg.closed); }
           return;
         }
@@ -52,6 +59,8 @@ export class Connection {
       ws.onclose = () => { if (!settled) { settled = true; clearTimeout(timer); reject(new Error('Connection closed')); } else conn.ended('Connection closed'); };
     });
   }
+  /** where the bridge reached (ServerNameResolver: an SRV record's target), as the handshake names it */
+  resolved: { host: string; port: number } | null = null;
   get isOpen() { return !this.closed; }
   /** ClientboundLoginCompressionPacket: frames carry their uncompressed size from now on */
   setCompression(threshold: number) { this.threshold = threshold; }
@@ -64,8 +73,16 @@ export class Connection {
     let data = w.done();
     if (this.threshold >= 0) { const c = new Writer(); c.varInt(0); c.bytes(data); data = c.done(); }
     const f = new Writer(); f.varInt(data.length); f.bytes(data);
-    const out = f.done(); this.bytesOut += out.length;
+    const out = f.done(); this.bytesOut += out.length; this.sentPackets++;
     this.ws.send(out);
+  }
+  /** Connection.tick: once a client tick; each twentieth, the packets of the last second go into the averages (tickSecond) */
+  tick() {
+    if (this.tickCount++ % 20 !== 0) return;
+    const f = Math.fround;
+    this.averageSent = f(this.sentPackets + f(0.75) * f(this.averageSent - this.sentPackets));
+    this.averageReceived = f(this.receivedPackets + f(0.75) * f(this.averageReceived - this.receivedPackets));
+    this.sentPackets = 0; this.receivedPackets = 0;
   }
   close(reason = 'Disconnected') { if (this.closed) return; this.closed = true; try { this.ws.close(); } catch { /* gone */ } this.onClose(reason); }
   private ended(reason: string) { if (this.closed) return; this.closed = true; this.onClose(reason); }
@@ -103,5 +120,6 @@ export class Connection {
     const r = new Reader(data), id = r.varInt(), name = CLIENTBOUND[this.phase][id];
     if (name === undefined) throw new Error('unknown ' + this.phase + ' packet id ' + id);
     this.onPacket(name, r);
+    this.receivedPackets++;
   }
 }

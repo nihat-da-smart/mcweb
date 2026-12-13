@@ -16,7 +16,7 @@ import { uuidOfTag } from './entitydata';
 const f = Math.fround;
 const RAD = 180 / Math.PI;
 /** the kinds handled here */
-export const OTHER_SUMMONABLE = ['area_effect_cloud', 'arrow', 'spectral_arrow', 'trident', 'snowball', 'egg', 'ender_pearl', 'experience_bottle', 'splash_potion', 'lingering_potion', 'llama_spit', 'fireball', 'small_fireball', 'dragon_fireball', 'wither_skull', 'wind_charge', 'breeze_wind_charge', 'firework_rocket', 'shulker_bullet', 'eye_of_ender', 'evoker_fangs', 'falling_block', 'item_frame', 'glow_item_frame', 'painting', 'leash_knot', 'ominous_item_spawner'];
+export const OTHER_SUMMONABLE = ['area_effect_cloud', 'arrow', 'spectral_arrow', 'trident', 'snowball', 'ice_ball', 'egg', 'ender_pearl', 'experience_bottle', 'splash_potion', 'lingering_potion', 'llama_spit', 'fireball', 'small_fireball', 'dragon_fireball', 'wither_skull', 'wind_charge', 'breeze_wind_charge', 'firework_rocket', 'shulker_bullet', 'eye_of_ender', 'evoker_fangs', 'falling_block', 'item_frame', 'glow_item_frame', 'painting', 'leash_knot', 'ominous_item_spawner'];
 /** Direction by its 3D value (down, up, north, south, west, east) and by its 2D value (south, west, north, east) */
 const FROM_2D = [3, 4, 2, 5];
 
@@ -50,7 +50,7 @@ export function summonOther(g: Game, type: string, x: number, y: number, z: numb
       if (a.trident) a.trident.dealt = getBool(t, 'DealtDamage', false);
       return a;
     }
-    case 'snowball': case 'egg': case 'ender_pearl': case 'experience_bottle': case 'splash_potion': case 'lingering_potion': case 'llama_spit': {
+    case 'snowball': case 'ice_ball': case 'egg': case 'ender_pearl': case 'experience_bottle': case 'splash_potion': case 'lingering_potion': case 'llama_spit': {
       // ThrowableItemProjectile: the item it is (its own kind's when the data has none)
       const st = item('Item'), own = type === 'llama_spit' ? 'llama_spit' : st && (type === 'egg' ? st.id.endsWith('egg') : true) ? st.id : type;
       const th = { id: pr.nextId++, x, y, z, ox: x, oy: y, oz: z, vx, vy, vz, item: own, potion: st?.potion ?? '', owner: ownerOf(), leftOwner: true, dead: false, tickCount: 0 };

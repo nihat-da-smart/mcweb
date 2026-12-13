@@ -81,7 +81,8 @@ command('ride target dismount', (c) => {
 });
 
 // ---------------- /rotate: to a rotation (relative to its own with ~), or to face a point or an entity
-function rotateTo(e: Ent, yaw: number, pitch: number) { e.teleport(e.x, e.y, e.z, wrapDegrees(yaw), Math.max(-90, Math.min(90, pitch))); }
+// (Mob.forceSetRotation, 26.4: a mob turned so keeps its look control off for the tick)
+function rotateTo(e: Ent, yaw: number, pitch: number) { e.teleport(e.x, e.y, e.z, wrapDegrees(yaw), Math.max(-90, Math.min(90, pitch))); mobOf(e)?.disableLookControlThisTick?.(); }
 command('rotate target rotation', (c) => {
   // (Coordinates.getRotation: a relative part goes on from the source's turn, whatever the entity's was)
   const e = getEntity(c.get<Selector>('target'), c.src), [ry, rx] = rotOf(c.get<Rot>('rotation'), c.src);
@@ -125,9 +126,9 @@ function javaDate(d: Date): string {
 }
 command('version', (c) => {
   const s = (k: string, ...a: (string | number)[]) => c.src.sendSystem(c.tr(k, ...a));
-  s('commands.version.header'); s('commands.version.id', '26.3'); s('commands.version.name', '26.3'); s('commands.version.data', 5023); s('commands.version.series', 'main');
-  s('commands.version.protocol', 777, '0x' + (777).toString(16)); s('commands.version.build_time', javaDate(new Date('2026-09-15T11:20:48+00:00')));
-  s('commands.version.pack.resource', '97.1'); s('commands.version.pack.data', '121.0'); s('commands.version.stable.yes');
+  s('commands.version.header'); s('commands.version.id', '26.4'); s('commands.version.name', '26.4'); s('commands.version.data', 5136); s('commands.version.series', 'main');
+  s('commands.version.protocol', 778, '0x' + (778).toString(16)); s('commands.version.build_time', javaDate(new Date('2026-12-08T09:53:28+00:00')));
+  s('commands.version.pack.resource', '104.0'); s('commands.version.pack.data', '129.0'); s('commands.version.stable.yes');
   return 1;
 });
 
@@ -235,8 +236,10 @@ function particle(c: Cmd, pos: [number, number, number], delta: [number, number,
   // ClientPacketListener.handleParticleEvent: none spread when the count is 0 (the delta is then its motion)
   // (sent with the limiter overridden when forced: ServerLevel.sendParticles)
   const mode = force ? FORCE : NORMAL;
-  if (count === 0) g.effects.spawn(kind, pos[0], pos[1], pos[2], speed * delta[0], speed * delta[1], speed * delta[2], rgb, 1, mode);
-  else for (let i = 0; i < count; i++) g.effects.spawn(kind, pos[0] + R() * delta[0], pos[1] + R() * delta[1], pos[2] + R() * delta[2], R() * speed, R() * speed, R() * speed, rgb, 1, mode);
+  // (the options that come to the particle as its power: a whirlpool's radius, a bubble's pop chance, the dragon's breath)
+  const o = arg.opts ?? {}, power = kind === 'current_down' ? Number(o.radius) : kind === 'bubble_column_up' ? Number(o.pop_chance ?? 0) : kind === 'dragon_breath' ? Number(o.power ?? 1) : 1;
+  if (count === 0) g.effects.spawn(kind, pos[0], pos[1], pos[2], speed * delta[0], speed * delta[1], speed * delta[2], rgb, power, mode);
+  else for (let i = 0; i < count; i++) g.effects.spawn(kind, pos[0] + R() * delta[0], pos[1] + R() * delta[1], pos[2] + R() * delta[2], R() * speed, R() * speed, R() * speed, rgb, power, mode);
   c.ok('commands.particle.success', true, arg.id); return seen.length;
 }
 command('particle name', (c) => particle(c, c.src.pos, [0, 0, 0], 0, 0, false, null));

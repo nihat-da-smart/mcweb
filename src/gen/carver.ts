@@ -7,6 +7,8 @@ export class CarvingMask {
   height: number; bits: Uint8Array; any = false;
   constructor(public minY: number, public maxY: number) { this.height = maxY - minY + 1; this.bits = new Uint8Array(256 * this.height); }
   carve(x: number, y: number, z: number) { this.bits[y - this.minY + (z + (x << 4)) * this.height] = 1; this.any = true; }
+  /** CarvingMask.Column.isCarved (local x and z) */
+  isCarved(x: number, y: number, z: number): boolean { const i = y - this.minY; return i >= 0 && i < this.height && this.bits[i + (z + (x << 4)) * this.height] === 1; }
   /** visit runs per column in the game's order: x outer, z inner, ascending runs */
   visit(fn: (x: number, z: number, bottomY: number, topY: number) => void) {
     const h = this.height, b = this.bits;

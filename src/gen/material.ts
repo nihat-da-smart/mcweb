@@ -27,9 +27,32 @@ class Ctx {
   blockX = 0; blockY = 0; blockZ = 0; gradX = 0; gradZ = 0; surfaceDepth = 0;
   private lastSec = this.lastXZ - 1; private secondary = 0; private lastMin = this.lastXZ - 1; private minSurface = 0;
   private biome = -1; waterHeight = 0; stoneBelow = 0; stoneAbove = 0;
-  private prelimVol: Volume; private prelimBuf: Float32Array | null = null;
+  /** the expected volume flattened to y 0 (for the preliminary surface and the functions of x and z alone) */
+  expected2d: Volume; private prelimBuf: Float32Array | null = null;
+  /** MaterialRuleContext.densityGetterCache: one getter per function, shared by the rules that read it */
+  private getters = new Map<string, () => number>();
   constructor(public sys: MaterialSystem, public expected: Volume, public samplers: (fn: DF) => Bound, public biomeAt: (x: number, y: number, z: number) => number, public gen: GenContext, public possible: Set<number> | null) {
-    this.prelimVol = new Volume(expected.sizeX, 1, expected.sizeZ, expected.minX, 0, expected.minZ);
+    this.expected2d = new Volume(expected.sizeX, 1, expected.sizeZ, expected.minX, 0, expected.minZ, expected.stepX, 1, expected.stepZ);
+  }
+  /**
+   * MaterialRuleContext.getDensitiesInChunk: read from a buffer filled over the expected volume (2d for a function without y)
+   * when asked to prefill and the block is in it, else sampled at the block once per column or block
+   */
+  density(fn: DF, prefill: boolean): () => number {
+    let g = this.getters.get(fn.key);
+    if (!g) {
+      const is2d = (fn.axes() & 2) === 0, b = this.samplers(fn), vol = is2d ? this.expected2d : this.expected;
+      let buf: Float32Array | null = null, last = is2d ? this.lastXZ : this.lastY, v = 0;
+      const getter = Object.assign(() => {
+        if (buf) { const i = vol.indexOfBlock(this.blockX, is2d ? 0 : this.blockY, this.blockZ); if (i !== -1) return buf[i]; }
+        const now = is2d ? this.lastXZ : this.lastY;
+        if (now !== last) { last = now; v = b.value(this.blockX, this.blockY, this.blockZ); }
+        return v;
+      }, { prefill: () => { if (!buf) { buf = new Float32Array(vol.size); b.s.sampleVolume(b.c, buf, vol); } } });
+      this.getters.set(fn.key, (g = getter));
+    }
+    if (prefill) (g as unknown as { prefill(): void }).prefill();
+    return g;
   }
   updateXZ(x: number, z: number, gx: number, gz: number) { this.lastXZ++; this.lastY++; this.blockX = x; this.blockZ = z; this.gradX = gx; this.gradZ = gz; this.surfaceDepth = this.sys.getSurfaceDepth(x, z); }
   updateY(above: number, below: number, water: number, y: number) { this.lastY++; this.biome = -1; this.blockY = y; this.waterHeight = water; this.stoneBelow = below; this.stoneAbove = above; }
@@ -38,25 +61,26 @@ class Ctx {
   getMinSurfaceLevel() {
     if (this.lastMin !== this.lastXZ) {
       this.lastMin = this.lastXZ;
-      const i = this.prelimVol.indexOfBlock(this.blockX, 0, this.blockZ); let lvl: number;
+      const i = this.expected2d.indexOfBlock(this.blockX, 0, this.blockZ); let lvl: number;
       const b = this.samplers(this.sys.prelimFn);
-      if (i !== -1) { if (!this.prelimBuf) { this.prelimBuf = new Float32Array(this.prelimVol.size); b.s.sampleVolume(b.c, this.prelimBuf, this.prelimVol); } lvl = this.prelimBuf[i]; }
+      if (i !== -1) { if (!this.prelimBuf) { this.prelimBuf = new Float32Array(this.expected2d.size); b.s.sampleVolume(b.c, this.prelimBuf, this.expected2d); } lvl = this.prelimBuf[i]; }
       else lvl = b.value(this.blockX, 0, this.blockZ);
       this.minSurface = Math.floor(lvl) + this.surfaceDepth - 8;
     }
     return this.minSurface;
   }
 }
+/** a rule compiled against a context (ChunkTerrainBuilder.ruleEvaluator) */
+export interface RuleEvaluation { ctx: Ctx; rule: Rule; }
 
 export class MaterialSystem {
   clayBands: number[]; private clayOffset: Noise; private surfaceNoise: Noise; surfaceSecondary: Noise;
   private badPillar: Noise; private badRoof: Noise; private badSurface: Noise; private icePillar: Noise; private iceRoof: Noise; private iceSurface: Noise;
   prelimFn: DF; private scratch: any;
-  private defaultBlock: number; private water: number; private snowBlock: number; private packedIce: number; private dirt: number;
+  private water: number; private snowBlock: number; private packedIce: number; private dirt: number; private stone: number;
   private erodedBadlands: number; private frozenOcean: number; private deepFrozenOcean: number;
   constructor(private rs: RandomState, private blocks: Blocks, private st: StateTables, public seaLevel: number, private biomeNames: string[], private climates: BiomeClimate[]) {
     const s = rs.data.settings;
-    this.defaultBlock = blocks.parse(s.default_block);
     this.prelimFn = rs.fn(s.noise_router.chunk_surface_level ?? 0);
     this.scratch = rs.random.scratch();
     const n = (k: string) => rs.noise(k);
@@ -65,7 +89,7 @@ export class MaterialSystem {
     this.surfaceNoise = n('surface'); this.surfaceSecondary = n('surface_secondary');
     this.badPillar = n('badlands_pillar'); this.badRoof = n('badlands_pillar_roof'); this.badSurface = n('badlands_surface');
     this.icePillar = n('iceberg_pillar'); this.iceRoof = n('iceberg_pillar_roof'); this.iceSurface = n('iceberg_surface');
-    this.water = blocks.id('water'); this.snowBlock = blocks.id('snow_block'); this.packedIce = blocks.id('packed_ice'); this.dirt = blocks.id('dirt');
+    this.water = blocks.id('water'); this.snowBlock = blocks.id('snow_block'); this.packedIce = blocks.id('packed_ice'); this.dirt = blocks.id('dirt'); this.stone = blocks.id('stone');
     const bi = (k: string) => biomeNames.indexOf('minecraft:' + k);
     this.erodedBadlands = bi('eroded_badlands'); this.frozenOcean = bi('frozen_ocean'); this.deepFrozenOcean = bi('deep_frozen_ocean');
   }
@@ -107,16 +131,14 @@ export class MaterialSystem {
       case 'condition': { const cond = this.compileCond(def.if_true, c), then = this.compileRule(def.then_run, c); return (x, y, z) => (!cond() ? -1 : then(x, y, z)); }
       case 'ore_vein': {
         const b = this.blocks, ore = b.parse(def.ore_block), raw = b.parse(def.raw_ore_block), filler = b.parse(def.filler_block), chance = f(def.raw_ore_chance);
-        const prefilled = (fnDef: any) => { const bd = c.samplers(this.rs.fn(fnDef)); const buf = new Float32Array(c.expected.size); bd.s.sampleVolume(bd.c, buf, c.expected); return () => { const i = c.expected.indexOfBlock(c.blockX, c.blockY, c.blockZ); return i === -1 ? bd.value(c.blockX, c.blockY, c.blockZ) : buf[i]; }; };
-        const density = prefilled(def.density), richness = prefilled(def.richness);
-        const gapB = c.samplers(this.rs.fn(def.filler_gap));
+        const density = c.density(this.rs.fn(def.density), true), richness = c.density(this.rs.fn(def.richness), true), gap = c.density(this.rs.fn(def.filler_gap), false);
         const factory = this.rs.factory('minecraft:ore'), scratch = factory.scratch() as any;
         return (x, y, z) => {
           const d = density(); if (d <= 0) return -1;
           const r = factory.atInto(scratch, x, y, z);
           if (r.nextFloat() > d) return -1;
           const rich = richness();
-          if (r.nextFloat() < rich && gapB.value(c.blockX, c.blockY, c.blockZ) < 0) return r.nextFloat() < chance ? raw : ore;
+          if (r.nextFloat() < rich && gap() < 0) return r.nextFloat() < chance ? raw : ore;
           return filler;
         };
       }
@@ -168,64 +190,30 @@ export class MaterialSystem {
     }
   }
 
-  buildSurface(chunk: ChunkLike, vol: Volume, samplers: (fn: DF) => Bound, biomeAt: (x: number, y: number, z: number) => number, gen: GenContext, possible: Set<number> | null) {
-    const minX = vol.minX, minZ = vol.minZ, minY = gen.minY, maxY = gen.minY + gen.height - 1, st = this.st;
-    const hf = chunk.highestFilledSection();
-    const maxBlockY = (hf + (minY >> 4)) * 16 + 15;
-    const narrowed = new Volume(vol.sizeX, Math.max(maxBlockY - vol.minY + 1, 1), vol.sizeZ, vol.minX, vol.minY, vol.minZ);
-    const c = new Ctx(this, narrowed, samplers, biomeAt, gen, possible);
-    const rule = this.compileRule(this.rs.data.settings.material_rule, c);
-    const setBlock = (x: number, y: number, z: number, s: number) => { if (y >= minY && y <= maxY) { chunk.set(x, y, z, s); if (st.fluid[s]) chunk.markPost(x, y, z); } };
-    const gX = (x: number, z: number) => chunk.surfaceWG(Math.min(x + 1, 15), z) - chunk.surfaceWG(Math.max(x - 1, 0), z);
-    const gZ = (x: number, z: number) => chunk.surfaceWG(x, Math.min(z + 1, 15)) - chunk.surfaceWG(x, Math.max(z - 1, 0));
-    for (let x = 0; x < 16; x++) for (let z = 0; z < 16; z++) {
-      const bx = minX + x, bz = minZ + z;
-      const startH = chunk.surfaceWG(x, z) + 1;
-      const surfaceBiome = biomeAt(bx, startH, bz);
-      if (surfaceBiome === this.erodedBadlands) this.erodedBadlandsExtension(chunk, setBlock, x, z, bx, bz, startH, minY);
-      const height = chunk.surfaceWG(x, z) + 1;
-      c.updateXZ(bx, bz, gX(x, z), gZ(x, z));
-      let above = 0, water = -2147483648, nextCeil = 2147483647;
-      for (let y = height; y >= minY; y--) {
-        const old = y > maxY ? 0 : chunk.get(x, y, z);
-        if (st.air[old]) { above = 0; water = -2147483648; }
-        else if (st.fluid[old]) { if (water === -2147483648) water = y + 1; }
-        else {
-          if (nextCeil >= y) {
-            nextCeil = WAY_BELOW_MIN_Y;
-            for (let ly = y - 1; ly >= minY - 1; ly--) { const ns = ly < minY ? 0 : chunk.get(x, ly, z); if (st.air[ns] || st.fluid[ns]) { nextCeil = ly + 1; break; } }
-          }
-          above++;
-          c.updateY(above, y - nextCeil + 1, water, y);
-          if (y >= minY && y <= maxY) { const s = rule(bx, y, bz); if (s >= 0) setBlock(x, y, z, s); }
-        }
-      }
-      if (surfaceBiome === this.frozenOcean || surfaceBiome === this.deepFrozenOcean) this.frozenOceanExtension(c.getMinSurfaceLevel(), surfaceBiome, chunk, setBlock, x, z, bx, bz, startH, maxY, minY);
-    }
+  /**
+   * ChunkTerrainBuilder's rule: the material rule (or, with the surface disabled, stone everywhere) compiled against a context
+   * over the expected volume (NoiseChunk.volumeWithBlocks)
+   */
+  evaluator(expected: Volume, samplers: (fn: DF) => Bound, biomeAt: (x: number, y: number, z: number) => number, gen: GenContext, possible: Set<number> | null, disabled = false): RuleEvaluation {
+    const ctx = new Ctx(this, expected, samplers, biomeAt, gen, possible);
+    const rule = disabled ? ((() => this.stone) as Rule) : this.compileRule(this.rs.data.settings.material_rule, ctx);
+    return { ctx, rule };
   }
-  /** MaterialSystem.topMaterial (used when carving through grass); compiles the rule again like the game does */
-  topMaterial(chunk: ChunkLike, samplers: (fn: DF) => Bound, biomeAt: (x: number, y: number, z: number) => number, gen: GenContext, lx: number, y: number, lz: number, bx: number, bz: number, underFluid: boolean): number {
-    const vol = new Volume(1, 1, 1, bx, y, bz);
-    const c = new Ctx(this, vol, samplers, biomeAt, gen, null);
-    const rule = this.compileRule(this.rs.data.settings.material_rule, c);
-    const gx = chunk.surfaceWG(Math.min(lx + 1, 15), lz) - chunk.surfaceWG(Math.max(lx - 1, 0), lz), gz = chunk.surfaceWG(lx, Math.min(lz + 1, 15)) - chunk.surfaceWG(lx, Math.max(lz - 1, 0));
-    c.updateXZ(bx, bz, gx, gz);
-    c.updateY(1, 1, underFluid ? y + 1 : -2147483648, y);
-    return rule(bx, y, bz);
-  }
-  private erodedBadlandsExtension(chunk: ChunkLike, setBlock: (x: number, y: number, z: number, s: number) => void, x: number, z: number, bx: number, bz: number, height: number, minY: number) {
+  /** SurfaceExtensions.extendErodedBadlands: the pillars of eroded badlands, raised as solid in the noise column */
+  extendErodedBadlands(col: TerrainColumn, bx: number, bz: number) {
     const buffer = Math.min(Math.abs(this.badSurface.get(bx, 0.0, bz) * 8.25), f(this.badPillar.get(bx * 0.2, 0.0, bz * 0.2) * 15));
     if (buffer <= 0.0) return;
     const floor = Math.abs(this.badRoof.get(bx * 0.75, 0.0, bz * 0.75) * 1.5);
     const top = 64.0 + Math.min(buffer * buffer * 2.5, Math.ceil(floor * 50.0) + 24.0);
-    const startY = Math.floor(top);
-    if (height <= startY) {
-      const get = (y: number) => (y > 319 ? 0 : chunk.get(x, y, z));
-      for (let y = startY; y >= minY; y--) { const o = get(y); if (o === this.defaultBlock) break; if (o === this.water) return; }
-      for (let y = startY; y >= minY && this.st.air[get(y)]; y--) setBlock(x, y, z, this.defaultBlock);
+    const startY = Math.min(Math.floor(top), col.maxBlockY());
+    if (col.topBlockY() + 1 <= startY) {
+      for (let y = startY; y >= col.minY; y--) { const b = col.get(y); if (b === SOLID) break; if (this.blocks.stateBlock[b] === this.waterBlock) return; }
+      for (let y = startY; y >= col.minY && col.get(y) === 0; y--) col.setSolid(y);
     }
   }
-  private frozenOceanExtension(minSurface: number, biome: number, chunk: ChunkLike, setBlock: (x: number, y: number, z: number, s: number) => void, x: number, z: number, bx: number, bz: number, height: number, maxY: number, minY: number) {
+  private get waterBlock() { return this.blocks.stateBlock[this.water]; }
+  /** SurfaceExtensions.extendFrozenOcean: icebergs of packed ice with snow on top, over air and the sea */
+  extendFrozenOcean(minSurface: number, biome: number, get: (y: number) => number, set: (y: number, s: number) => void, bx: number, bz: number, height: number) {
     const sea = this.seaLevel;
     const iceberg = Math.min(Math.abs(this.iceSurface.get(bx, 0.0, bz) * 8.25), f(this.icePillar.get(bx * 1.28, 0.0, bz * 1.28) * 15));
     if (iceberg <= 1.8) return;
@@ -237,11 +225,28 @@ export class MaterialSystem {
     const r = this.rs.random.at(bx, 0, bz);
     const maxSnow = 2 + r.nextIntB(4), minSnowH = sea + 18 + r.nextIntB(10);
     let snow = 0;
-    const get = (y: number) => (y > maxY || y < minY ? 0 : chunk.get(x, y, z));
     for (let y = Math.max(height, toInt(top) + 1); y >= minSurface; y--) {
-      if ((this.st.air[get(y)] && y < toInt(top) && r.nextDouble() > 0.01) || (get(y) === this.water && y > toInt(bottom) && y < sea && r.nextDouble() > 0.15)) {
-        if (snow <= maxSnow && y > minSnowH) { setBlock(x, y, z, this.snowBlock); snow++; } else setBlock(x, y, z, this.packedIce);
+      const b = get(y);
+      if ((this.st.air[b] && y < toInt(top) && r.nextDouble() > 0.01) || (this.blocks.stateBlock[b] === this.waterBlock && y > toInt(bottom) && y < sea && r.nextDouble() > 0.15)) {
+        if (snow <= maxSnow && y > minSnowH) { set(y, this.snowBlock); snow++; } else set(y, this.packedIce);
       }
     }
   }
+}
+
+/** NoiseColumn.SOLID: a block of the noise that the material rules decide (air is 0, anything else is a fluid from the aquifer) */
+export const SOLID = -1;
+/** NoiseColumn: what the noise and the aquifer give a column, from the bottom (prepared again for each column) */
+export class TerrainColumn {
+  blocks: Int32Array; fluidUpdates: Uint8Array; topIndexY = -1; gradX = 0; gradZ = 0;
+  constructor(public minY: number, size: number) { this.blocks = new Int32Array(size); this.fluidUpdates = new Uint8Array(size); }
+  get size() { return this.blocks.length; }
+  blockY(i: number) { return i + this.minY; }
+  get(y: number): number { const i = y - this.minY; return i >= 0 && i < this.blocks.length ? this.blocks[i] : 0; }
+  setSolid(y: number) { const i = y - this.minY; this.blocks[i] = SOLID; this.topIndexY = Math.max(this.topIndexY, i); }
+  /** the index just above the nearest block below `i` that is not solid, or far below the world when there is none */
+  ceilingBelow(i: number): number { for (let p = i - 1; p >= 0; p--) if (this.blocks[p] !== SOLID) return p + 1; return WAY_BELOW_MIN_Y; }
+  findTopSolidBlockY(): number { for (let i = this.topIndexY; i >= 0; i--) if (this.blocks[i] === SOLID) return this.minY + i; return this.minY - 1; }
+  topBlockY() { return this.minY + this.topIndexY; }
+  maxBlockY() { return this.minY + this.blocks.length - 1; }
 }

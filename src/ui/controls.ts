@@ -104,7 +104,7 @@ export abstract class OptionsSubScreen extends Screen {
     for (const w of this.widgets) if (w.visible && !this.listed.has(w)) w.render(g, mx, my, now);
     this.renderOver(g, mx, my, now);
     // tooltips of the rows only while the pointer is over the list
-    for (const w of this.widgets) if (w.visible && (inList || !this.listed.has(w)) && (w instanceof Button || w instanceof Slider) && w.tooltip && mx >= w.x && my >= w.y && mx < w.x + w.w && my < w.y + w.h) { g.tooltip(g.wrap(w.tooltip, 170), mx, my); break; }
+    for (const w of this.widgets) if (w.visible && (inList || !this.listed.has(w)) && (w instanceof Button || w instanceof Slider) && w.tooltip && mx >= w.x && my >= w.y && mx < w.x + w.w && my < w.y + w.h) { g.widgetTooltip(g.split(w.tooltip, 170), mx, my, w.x, w.y, w.w, w.h); break; }
   }
   mouseDown(mx: number, my: number, button: number, dbl = false): boolean {
     this.place();
@@ -174,10 +174,10 @@ export class MouseSettingsScreen extends OptionsSubScreen {
 export const GRAPHICS_PRESETS = ['fast', 'fancy', 'fabulous', 'custom'];
 export function applyGraphicsPreset(o: Options, preset: string) {
   const sets: Record<string, Partial<Options>> = {
-    fast: { biomeBlendRadius: 1, renderDistance: 8, prioritizeChunkUpdates: 'none', simulationDistance: 6, ao: false, cloudStatus: 'fast', particles: 'decreased', mipmapLevels: 2, entityShadows: false, entityDistanceScaling: 0.75, menuBackgroundBlurriness: 2, cloudRange: 32, cutoutLeaves: false, improvedTransparency: false, weatherRadius: 5, maxAnisotropyBit: 1, textureFiltering: 'none' },
-    fancy: { biomeBlendRadius: 2, renderDistance: 16, prioritizeChunkUpdates: 'byPlayer', simulationDistance: 12, ao: true, cloudStatus: 'fancy', particles: 'all', mipmapLevels: 4, entityShadows: true, entityDistanceScaling: 1, menuBackgroundBlurriness: 5, cloudRange: 64, cutoutLeaves: true, improvedTransparency: false, weatherRadius: 10, maxAnisotropyBit: 1, textureFiltering: 'rgss' },
+    fast: { biomeBlendRadius: 1, renderDistance: 8, prioritizeChunkUpdates: 'none', simulationDistance: 6, ao: false, cloudStatus: 'fast', particles: 'decreased', mipmapLevels: 2, entityShadows: false, entityDistanceScaling: 0.75, menuBackgroundBlurriness: 2, cloudRange: 32, cutoutLeaves: false, improvedFog: false, improvedTransparency: false, weatherRadius: 5, maxAnisotropyBit: 1, textureFiltering: 'none' },
+    fancy: { biomeBlendRadius: 2, renderDistance: 16, prioritizeChunkUpdates: 'byPlayer', simulationDistance: 12, ao: true, cloudStatus: 'fancy', particles: 'all', mipmapLevels: 4, entityShadows: true, entityDistanceScaling: 1, menuBackgroundBlurriness: 5, cloudRange: 64, cutoutLeaves: true, improvedFog: true, improvedTransparency: false, weatherRadius: 10, maxAnisotropyBit: 1, textureFiltering: 'rgss' },
     // (anisotropic filtering, unless the device is known to do it badly: then RGSS)
-    fabulous: { biomeBlendRadius: 2, renderDistance: 32, prioritizeChunkUpdates: 'byPlayer', simulationDistance: 12, ao: true, cloudStatus: 'fancy', particles: 'all', mipmapLevels: 4, entityShadows: true, entityDistanceScaling: 1.25, menuBackgroundBlurriness: 5, cloudRange: 128, cutoutLeaves: true, improvedTransparency: true, weatherRadius: 10, maxAnisotropyBit: 2, textureFiltering: 'anisotropic' },
+    fabulous: { biomeBlendRadius: 2, renderDistance: 32, prioritizeChunkUpdates: 'byPlayer', simulationDistance: 12, ao: true, cloudStatus: 'fancy', particles: 'all', mipmapLevels: 4, entityShadows: true, entityDistanceScaling: 1.25, menuBackgroundBlurriness: 5, cloudRange: 128, cutoutLeaves: true, improvedFog: true, improvedTransparency: true, weatherRadius: 10, maxAnisotropyBit: 2, textureFiltering: 'anisotropic' },
   };
   o.graphicsPreset = preset;
   Object.assign(o, sets[preset] ?? {});
@@ -259,14 +259,16 @@ export class VideoSettingsScreen extends OptionsSubScreen {
     const blur = range(0, 10, () => o.menuBackgroundBlurriness, (v) => { o.menuBackgroundBlurriness = v; }, (v) => (v === 0 ? L.off(this.tr('options.accessibility.menu_background_blurriness')) : gv(this.tr('options.accessibility.menu_background_blurriness'), v)));
     blur.tooltip = this.tr('options.accessibility.menu_background_blurriness.tooltip');
     this.small(blur, range(2, 128, () => o.cloudRange, (v) => { o.cloudRange = v; }, chunks('options.renderCloudsDistance')));
-    this.small(toggle('options.cutoutLeaves', () => o.cutoutLeaves, (v) => { o.cutoutLeaves = v; }, 'options.cutoutLeaves.tooltip'),
-      toggle('options.improvedTransparency', () => o.improvedTransparency, (v) => { o.improvedTransparency = v; }, 'options.improvedTransparency.oit.tooltip'));
+    // (26.4 VideoSettingsScreen.qualityOptions: the cutout leaves, the weather radius, the filtering, improved fog and
+    // improved transparency, whose tooltip now speaks of the clouds in the fog)
+    const weather = range(3, 10, () => o.weatherRadius, (v) => { o.weatherRadius = v; }, (v) => gv(this.tr('options.weatherRadius'), this.tr('options.blocks', v)));
+    weather.tooltip = this.tr('options.weatherRadius.tooltip');
+    this.small(toggle('options.cutoutLeaves', () => o.cutoutLeaves, (v) => { o.cutoutLeaves = v; }, 'options.cutoutLeaves.tooltip'), weather);
     const aniso = range(1, 3, () => o.maxAnisotropyBit, (v) => { o.maxAnisotropyBit = v; }, (v) => gv(this.tr('options.maxAnisotropy'), this.tr('options.multiplier', String(1 << v))));
     aniso.tooltip = this.tr('options.maxAnisotropy.tooltip'); this.aniso = aniso;
     this.small(choice('options.textureFiltering', ['none', 'rgss', 'anisotropic'], (v) => 'options.textureFiltering.' + v, () => o.textureFiltering, (v) => { o.textureFiltering = v; }, (v) => this.tr('options.textureFiltering.' + v + '.tooltip')), aniso);
-    const weather = range(3, 10, () => o.weatherRadius, (v) => { o.weatherRadius = v; }, (v) => gv(this.tr('options.weatherRadius'), this.tr('options.blocks', v)));
-    weather.tooltip = this.tr('options.weatherRadius.tooltip');
-    this.small(weather);
+    this.small(toggle('options.improvedFog', () => o.improvedFog, (v) => { o.improvedFog = v; }, 'options.improvedFog.tooltip'),
+      toggle('options.improvedTransparency', () => o.improvedTransparency, (v) => { o.improvedTransparency = v; }, 'options.improvedTransparency.oitWithCloudsInFog.tooltip'));
 
     // ---- Preferences
     this.header(this.tr('options.video.preferences.header'));
@@ -365,14 +367,15 @@ export class KeyBindsScreen extends OptionsSubScreen {
           gf.text(title, this.width / 2 - 170 + 2, y + 6, 0xffffff);
           if (entry.collision !== null) {
             gf.fill(this.width / 2 + 38 - 6, y + 1, 3, 17, 0xffffff00);
-            if (mx >= change.x && mx < change.x + 75 && my >= y && my < y + 20) this.tip = entry.collision;
+            // (the change button's Tooltip.create: under the button)
+            if (mx >= change.x && mx < change.x + change.w && my >= change.y && my < change.y + change.h) { this.tip = entry.collision; this.tipRect = [change.x, change.y, change.w, change.h]; }
           }
         },
       });
     }
     this.refresh();
   }
-  private tip: string | null = null;
+  private tip: string | null = null; private tipRect: [number, number, number, number] = [0, 0, 0, 0];
   protected addFooter() {
     const keys = this.game.options.keys;
     this.resetAll = this.add(new Button(this.width / 2 - 154, this.height - 27, 150, 20, this.tr('controls.resetAll'), () => { for (const k of keys.all) k.key = k.defaultKey; this.rebound(); }));
@@ -400,7 +403,7 @@ export class KeyBindsScreen extends OptionsSubScreen {
     this.tip = null;
     super.render(g, mx, my, now);
     const tip = this.tip as string | null;
-    if (tip) g.tooltip(tip.split('\n'), mx, my);
+    if (tip) g.widgetTooltip(g.split(tip, 170), mx, my, ...this.tipRect);
   }
   mouseDown(mx: number, my: number, button: number, dbl = false): boolean {
     // a mouse button pressed while a binding waits becomes its key

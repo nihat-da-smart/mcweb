@@ -81,8 +81,9 @@ export class Wolf extends Mob {
   /** Mob.attemptToShearEquipment: shears take the armour off (for the owner) */
   shearArmor(creative = false): ItemStack | null {
     const st = this.bodyArmor; if (!st) return null;
-    const e = this.world.itemData.get(st.id, 'equippable') as { can_be_sheared?: boolean; shearing_sound?: string } | undefined;
-    if (!e?.can_be_sheared || (!creative && this.world.bound?.(st))) return null;
+    const e = this.world.itemData.get(st.id, 'equippable') as { can_be_sheared?: boolean; slot?: string; shearing_sound?: string } | undefined;
+    // (26.4: only in the slot it is made for)
+    if (!e?.can_be_sheared || e.slot !== 'body' || (!creative && this.world.bound?.(st))) return null;
     this.data.body = null; this.playSound(e.shearing_sound?.replace('minecraft:', ''), 1, 1);
     return st;
   }
@@ -144,7 +145,7 @@ export class Wolf extends Mob {
         this.playSound('entity.generic.eat', 1, (this.rnd.float() - this.rnd.float()) * 0.2 + 1); return 'used';
       }
       const dye = item?.endsWith('_dye') ? item.slice(0, -4) : null;
-      if (dye) { if (dye !== (this.data.collar ?? 'red')) { this.data.collar = dye; return 'used'; } return null; }
+      if (dye) { if (dye !== (this.data.collar ?? 'red')) { this.world.sound('item.dye.use', this.x, this.y, this.z, 1, 1); this.data.collar = dye; return 'used'; } return null; }
       const eq = item ? w.itemData.get(item, 'equippable') as { slot?: string; allowed_entities?: string | string[]; equip_sound?: string } | undefined : undefined;
       const allowed = eq?.allowed_entities === undefined || [eq.allowed_entities].flat().some((e) => String(e).replace('minecraft:', '') === 'wolf');
       if (stack && eq?.slot === 'body' && allowed && !this.bodyArmor && !this.baby) {

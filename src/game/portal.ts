@@ -496,7 +496,8 @@ export class Portals {
       // the End: once the chunks around the platform are in, it is made anew (what was in the way drops) and the player stands on it
       for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) { const c = w.get((100 >> 4) + dx, dz); if (!c || !c.blocks || c.decoN !== 9) return; }
       const sb = g.blocks.stateBlock, obsidian = g.blocks.id('obsidian');
-      endPlatform((x, y, z) => w.getState(x, y, z), (x, y, z, s) => { g.sim.destroyBlock(x, y, z, true); g.sim.setBlock(x, y, z, s, 3); }, obsidian, (a, b) => sb[a] === sb[b], 100, 49, 0);
+      // (26.4: not for a spectator)
+      if (g.survival.mode !== 'spectator') endPlatform((x, y, z) => w.getState(x, y, z), (x, y, z, s) => { g.sim.destroyBlock(x, y, z, true); g.sim.setBlock(x, y, z, s, 3); }, obsidian, (a, b) => sb[a] === sb[b], 100, 49, 0);
       g.player.setPos(100.5, 49, 0.5); g.player.yaw = 90; g.player.pitch = t.pitch;
       // (a vehicle comes over the platform, a block up, facing west, with the player on it)
       if (t.vehicle) { const v = this.restoreVehicle(t.vehicle.what, t.vehicle.data, 100.5, 50, 0.5, 90, [t.vx, t.vy, t.vz]); this.remount(t.vehicle.what, v); }

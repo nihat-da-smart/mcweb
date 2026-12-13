@@ -13,6 +13,7 @@ import type { ItemStack } from './items';
 import type { Mob } from './mobs/entity';
 import { clipLine, noCollision } from './mobs/physics';
 import { Pose } from '../engine/pose';
+import { sampleFloat } from '../gen/providers';
 
 const f = Math.fround;
 const short = (id: string) => (id.startsWith('minecraft:') ? id.slice(10) : id);
@@ -352,23 +353,32 @@ export class Trials {
     }
     if (this.itemSpawners.some((s) => s.dead)) this.itemSpawners = this.itemSpawners.filter((s) => !s.dead);
   }
-  /** OminousItemSpawner.spawnItem: a projectile item shot straight down as a dispenser would, anything else dropped */
+  /**
+   * OminousItemSpawner.spawnItem: a projectile item (ProjectileItem) shot straight down from where it hung, as its first
+   * shoot_projectile dispense behaviour says (26.4: its power, spread and sound; else ShootProjectileDispenseBehavior.DEFAULT:
+   * 1.1 and 6, silent), owned by the spawner (an arrow from it cannot be picked up); anything else dropped
+   */
   private spawnItem(s: ItemSpawner) {
     const g = this.g, pr = g.projectiles, it = s.item; if (!it) return;
-    const bx = Math.floor(s.x), by = Math.floor(s.y), bz = Math.floor(s.z);
-    if (it.id === 'arrow' || it.id === 'tipped_arrow' || it.id === 'spectral_arrow') {
-      const a = pr.dispenseArrow(s.x, s.y, s.z, 0, -1, 0, it.id); if (it.potion) a.potion = it.potion;
-    } else if (it.id === 'splash_potion' || it.id === 'lingering_potion') pr.dispenseThrown(it, s.x, s.y, s.z, 0, -1, 0, f(1.1 * 1.25), f(6 * 0.5));
-    else if (it.id === 'snowball' || it.id === 'egg' || it.id === 'blue_egg' || it.id === 'brown_egg' || it.id === 'experience_bottle') pr.dispenseThrown(it, s.x, s.y, s.z, 0, -1, 0, f(1.1), 6);
-    else if (it.id === 'fire_charge') {
-      // FireChargeItem: a small fireball, then shot down at one block a tick (the dispense sound)
-      const b = pr.shootFireball(null, s.x, s.y, s.z, tri(0, 0.11485), tri(-1, 0.11485), tri(0, 0.11485), true), u = 0.0172275 * f(6.6666665);
-      b.vx = tri(0, u); b.vy = -1 + tri(0, u); b.vz = tri(0, u); b.leftOwner = true;
-      g.sounds.play('item.firecharge.use', 1, (Math.random() - Math.random()) * 0.2 + 1, [bx + 0.5, by + 0.5, bz + 0.5]);
-    } else if (it.id === 'wind_charge') {
-      const b = pr.dispenseWindCharge(s.x, s.y, s.z, 0, -1, 0), u = 0.0172275 * f(6.6666665);
-      b.vx = tri(0, u); b.vy = -1 + tri(0, u); b.vz = tri(0, u);
-      g.sounds.play('entity.wind_charge.throw', 0.5, 0.4 / (Math.random() * 0.4 + 0.8), [bx + 0.5, by + 0.5, bz + 0.5]);
+    const bx = Math.floor(s.x), by = Math.floor(s.y), bz = Math.floor(s.z), id = it.id;
+    const THROWN = ['splash_potion', 'lingering_potion', 'snowball', 'egg', 'blue_egg', 'brown_egg', 'experience_bottle', 'ice_ball'];
+    const arrow = id === 'arrow' || id === 'tipped_arrow' || id === 'spectral_arrow';
+    if (arrow || THROWN.includes(id) || id === 'fire_charge' || id === 'wind_charge' || id === 'firework_rocket') {
+      const short = (v: unknown) => String(v ?? '').replace(/^minecraft:/, ''), reg = g.survival.gameData.dispenseBehaviors ?? {};
+      const list = reg[short(g.itemData.get(id, 'dispense_behavior') ?? 'default')] ?? [];
+      const sp = (list.find((b: { type: string }) => short(b.type) === 'shoot_projectile') ?? {}) as { power?: number; uncertainty?: number; sound?: { sound?: unknown; volume?: unknown; pitch?: unknown } };
+      const pow = f(sp.power ?? 1.1), unc = f(sp.uncertainty ?? 6);
+      if (sp.sound) {
+        // (sampled from the spawner's own random)
+        const R = { nextFloat: () => f(Math.random()), nextInt: () => 0, nextIntB: (n: number) => Math.floor(Math.random() * n), nextDouble: () => Math.random() } as never;
+        const ev = typeof sp.sound.sound === 'string' ? sp.sound.sound : (sp.sound.sound as { sound_id?: string } | undefined)?.sound_id;
+        g.sounds.play(short(ev), sampleFloat(sp.sound.volume ?? 1, R), sampleFloat(sp.sound.pitch ?? 1, R), [s.x, s.y, s.z], 'hostile');
+      }
+      if (arrow) { const a = pr.dispenseArrow(s.x, s.y, s.z, 0, -1, 0, id, pow, unc); if (it.potion) a.potion = it.potion; a.pickup = 0; }
+      else if (THROWN.includes(id)) pr.dispenseThrown(it, s.x, s.y, s.z, 0, -1, 0, pow, unc);
+      else if (id === 'fire_charge') pr.dispenseFireCharge(s.x, s.y, s.z, 0, -1, 0, pow, unc);
+      else if (id === 'wind_charge') pr.dispenseWindCharge(s.x, s.y, s.z, 0, -1, 0, pow, unc);
+      else pr.dispenseRocket(it, s.x, s.y, s.z, 0, -1, 0, pow, unc);
     } else g.survival.entities.spawn(s.x, s.y, s.z, { ...it }, Math.random() * 0.2 - 0.1, 0.2, Math.random() * 0.2 - 0.1, 0);
     this.event(3021, bx, by, bz, 1);
     // (GameEvent.ENTITY_PLACE where the spawner hung, by what came out: no one a warden could follow)

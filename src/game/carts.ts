@@ -2,6 +2,7 @@
 // and NewMinecartBehavior (how they move with it), Minecart, MinecartChest, MinecartFurnace, MinecartTNT and
 // MinecartHopper, ported method by method from the game. The movement needs nothing but the blocks, so the same code
 // runs in the node tests that compare it with the real server.
+import { sweptHits } from '../shared/fall';
 import type { Blocks } from '../shared/blocks';
 import { StateInfo, F } from '../shared/stateinfo';
 import type { Rails } from '../sim/rails';
@@ -29,8 +30,12 @@ export interface Cart {
   x: number; y: number; z: number; xo: number; yo: number; zo: number; vx: number; vy: number; vz: number;
   /** Entity.portalCooldown */
   portalCooldown?: number;
+  /** destroyed by a player's own blow (ContainerEntity.chestVehicleDestroyed) */
+  byPlayer?: boolean;
   yRot: number; xRot: number; yRotO: number; xRotO: number;
   onGround: boolean; onRails: boolean; flipped: boolean; hCollision: boolean; inWater: boolean; fallDistance: number;
+  /** the drop of the moves since the blocks last acted on the cart (Entity.movementThisTick), and lava around it at the start of the tick */
+  movedDy?: number; inLava?: boolean;
   /** VehicleEntity: the wobble after a hit and the damage that adds up to breaking it */
   hurtTime: number; hurtDir: number; damage: number; dead: boolean; age: number;
   /** ContainerEntity: the loot table that fills a chest minecart when first opened or broken (mineshafts), and its seed */
@@ -63,6 +68,8 @@ export interface CartHost {
   /** BlockState.entityInside for the blocks a box touches (detector rails, pressure plates, tripwire) */
   touch(box: number[]): void;
   random(): number;
+  /** the dimension's gameplay/fast_lava (lava pushes harder) */
+  fastLava?(): boolean;
   /** fluids, for carts in water */
   fluids?: { fluidHeightAt(x: number, y: number, z: number, kind: number): number; flow(x: number, y: number, z: number, kind: number): number[] };
   /** AbstractContainerMenu.getRedstoneSignalFromContainer */
@@ -464,8 +471,13 @@ export class Carts {
           this.setRotation(c, yRot, xRot);
         }
       }
-      // (applyEffectsFromBlocks, twice in the game: the second finds nothing new)
-      if ((step > E5 || it.first) && !c.dead) this.effects(c);
+      // (applyEffectsFromBlocks, twice in the game: the second finds nothing new among the blocks, but counts the drop since
+      // the start of the tick once more, as a move from where the cart was then)
+      if ((step > E5 || it.first) && !c.dead) {
+        this.effects(c);
+        this.cartFall(c, c.movedDy ?? 0, false); c.movedDy = 0;
+        if (!c.dead) this.cartFall(c, c.y - c.yo, false);
+      }
     }
   }
   /** NewMinecartBehavior.calculateTrackSpeed: slope, the rider's push, a brake, slowdown and the top speed, a boost */
@@ -657,7 +669,43 @@ export class Carts {
     }
   }
   /** Entity.move(MoverType.SELF) for a cart (no stepping up, nothing it bounces off) followed by AbstractMinecart.move's look at the blocks it is in */
-  private move(c: Cart, dx: number, dy: number, dz: number) { this.moveRaw(c, dx, dy, dz); if (!c.dead) this.effects(c); }
+  /**
+   * AbstractMinecart.move (without the experiment, 26.4): the move, then applyEffectsFromBlocks(position, position), which
+   * counts no drop but lands what the cart fell before (water the cart is in ends the count), then
+   * updateFallDistanceAndCheckFallDamage with this move's own drop
+   */
+  private move(c: Cart, dx: number, dy: number, dz: number) {
+    const oy = c.y;
+    this.moveRaw(c, dx, dy, dz); c.movedDy = 0;
+    if (c.dead) return;
+    this.effects(c);
+    const touched = this.boxInWater(c);
+    this.cartFall(c, 0, touched); if (c.dead) return;
+    this.cartFall(c, c.y - oy, touched);
+  }
+  /** Entity.checkInsideBlocks over a move that goes nowhere: water the cart's box is in counts as touched (collidedWithFluid) */
+  private boxInWater(c: Cart): boolean {
+    const fl = this.h.fluids; if (!fl) return false;
+    const b = this.box(c), d = f(1.0e-5);
+    for (let x = Math.floor(b[0] + d); x <= Math.floor(b[3] - d); x++) for (let y = Math.floor(b[1] + d); y <= Math.floor(b[4] - d); y++) for (let z = Math.floor(b[2] + d); z <= Math.floor(b[5] - d); z++) {
+      if ((this.h.info.fluid[this.state(x, y, z)] & 3) !== 1) continue;
+      const h = fl.fluidHeightAt(x, y, z, 1);
+      if (h > 0 && sweptHits(b, 0, 0, 0, x, y, z, x + 1, y + h, z + 1)) return true;
+    }
+    return false;
+  }
+  /**
+   * Entity.updateFallDistanceAndCheckFallDamage for a cart: the drop added, water (around it or touched) ends the count, lava
+   * halves it; on the ground Block.fallOn: MinecartTNT.causeFallDamage sets a TNT cart off after a long fall
+   */
+  private cartFall(c: Cart, dy: number, touchedWater: boolean) {
+    if (dy < 0) c.fallDistance -= dy;
+    c.fallDistance *= touchedWater || c.inWater ? 0 : c.inLava ? 0.5 : 1;
+    if (c.onGround) {
+      if (c.fallDistance >= 3.0 && c.type === 'tnt_minecart') { const power = c.fallDistance / 10.0; this.explode(c, power * power); }
+      c.fallDistance = 0;
+    }
+  }
   /** Entity.move(MoverType.SELF) for a cart */
   private moveRaw(c: Cart, dx: number, dy: number, dz: number) {
     const h = this.h, bb = this.box(c);
@@ -669,18 +717,11 @@ export class Carts {
       m = collideWithShapes(dx, dy, dz, bb, scratch);
     }
     const len = m[0] * m[0] + m[1] * m[1] + m[2] * m[2];
-    if (len > 1.0e-7 || dx * dx + dy * dy + dz * dz - len < 1.0e-7) { c.x += m[0]; c.y += m[1]; c.z += m[2]; }
+    if (len > 1.0e-7 || dx * dx + dy * dy + dz * dz - len < 1.0e-7) { c.x += m[0]; c.y += m[1]; c.z += m[2]; c.movedDy = (c.movedDy ?? 0) + m[1]; }
     const eq = f(1.0e-5), xc = !(Math.abs(m[0] - dx) < eq), zc = !(Math.abs(m[2] - dz) < eq), vc = dy !== m[1];
     c.hCollision = xc || zc; c.vCollision = vc;
     c.onGround = vc && dy < 0.0;
-    // Entity.checkFallDamage
-    if (!c.inWater && m[1] < 0.0) c.fallDistance -= Math.fround(m[1]);
-    if (c.onGround) {
-      // MinecartTNT.causeFallDamage: a long fall sets it off
-      if (c.fallDistance >= 3.0 && c.type === 'tnt_minecart') { const power = c.fallDistance / 10.0; this.explode(c, power * power); }
-      c.fallDistance = 0;
-    }
-    if (c.dead) return;
+    // (26.4: the fall is counted when the blocks act on the cart: move, and the experiment's steps)
     if (xc) c.vx = 0; if (zc) c.vz = 0; if (vc) c.vy = 0;
     const sf = this.speedFactor(c); c.vx *= sf; c.vz *= sf;
   }
@@ -697,26 +738,28 @@ export class Carts {
     const fl = this.h.fluids; if (!fl) return;
     const b = this.box(c), q = [b[0] + 0.001, b[1] + 0.001, b[2] + 0.001, b[3] - 0.001, b[4] - 0.001, b[5] - 0.001];
     const x0 = Math.floor(q[0]), y0 = Math.floor(q[1]), z0 = Math.floor(q[2]), x1 = Math.ceil(q[3]) - 1, y1 = Math.ceil(q[4]) - 1, z1 = Math.ceil(q[5]) - 1;
-    let wh = 0, fx = 0, fy = 0, fz = 0, count = 0, lava = false;
+    // (EntityFluidInteraction.update, 26.4: each fluid's height and current; the currents of both push together)
+    let wh = 0, fx = 0, fy = 0, fz = 0, count = 0, lava = false, lh = 0, lfx = 0, lfy = 0, lfz = 0, lcount = 0;
     for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) for (let z = z0; z <= z1; z++) {
       const kind = this.h.info.fluid[this.state(x, y, z)] & 3;
-      if (kind === 2) { if (y + fl.fluidHeightAt(x, y, z, 2) >= q[1]) lava = true; continue; }
-      if (kind !== 1) continue;
-      const top = y + fl.fluidHeightAt(x, y, z, 1); if (top < q[1]) continue;
+      if (kind !== 1 && kind !== 2) continue;
+      const top = y + fl.fluidHeightAt(x, y, z, kind); if (top < q[1]) continue;
+      if (kind === 2) { lava = true; lh = Math.max(top - b[1], lh); const v = fl.flow(x, y, z, 2), sc = lh < 0.4 ? lh : 1; lfx += v[0] * sc; lfy += v[1] * sc; lfz += v[2] * sc; lcount++; continue; }
       wh = Math.max(top - b[1], wh);
       const v = fl.flow(x, y, z, 1), sc = wh < 0.4 ? wh : 1; fx += v[0] * sc; fy += v[1] * sc; fz += v[2] * sc; count++;
     }
-    c.inWater = wh > 0;
-    if (c.inWater) c.fallDistance = 0;
-    if (count && fx * fx + fy * fy + fz * fz > 0) {
-      fx /= count; fy /= count; fz /= count;
-      const len = Math.sqrt(fx * fx + fy * fy + fz * fz); fx /= len; fy /= len; fz /= len;
-      const k = 0.014; fx *= k; fy *= k; fz *= k;
-      if (Math.abs(c.vx) < 0.003 && Math.abs(c.vz) < 0.003 && Math.sqrt(fx * fx + fy * fy + fz * fz) < 0.0045000000000000005) { const n = 0.0045000000000000005 / Math.sqrt(fx * fx + fy * fy + fz * fz); fx *= n; fy *= n; fz *= n; }
-      c.vx += fx; c.vy += fy; c.vz += fz;
-    }
+    c.inWater = wh > 0; c.inLava = lava;
+    let ix = 0, iy = 0, iz = 0;
+    const add = (n: number, ax: number, ay: number, az: number, scale: number) => {
+      const l2 = ax * ax + ay * ay + az * az; if (n === 0 || l2 < f(1.0e-5)) return;
+      const l = Math.sqrt(l2); ix += (ax / l) * scale; iy += (ay / l) * scale; iz += (az / l) * scale;
+    };
+    add(count, fx, fy, fz, 0.014); add(lcount, lfx, lfy, lfz, this.h.fastLava?.() ? 0.007 : f(0.0023333333));
+    const il = Math.sqrt(ix * ix + iy * iy + iz * iz);
+    if ((c.vx + ix) * (c.vx + ix) + (c.vz + iz) * (c.vz + iz) < 9.0e-6 && il > f(1.0e-5) && il < f(0.0045)) { ix = (ix / il) * f(0.0045); iy = (iy / il) * f(0.0045); iz = (iz / il) * f(0.0045); }
+    c.vx += ix; c.vy += iy; c.vz += iz;
     // lavaHurt: lava breaks a cart within two ticks (and sets a TNT cart off)
-    if (lava) { this.hurt(c, 4, false, true); c.fallDistance *= 0.5; }
+    if (lava) this.hurt(c, 4, false, true);
   }
 
   // ---------------- meeting other entities
@@ -826,8 +869,10 @@ export class Carts {
    * VehicleEntity.hurtServer: hits add up until the cart breaks and drops as an item (a creative player breaks it at once
    * and gets nothing). `fire`: the damage burns or blasts, which sets a TNT cart off instead.
    */
-  hurt(c: Cart, damage: number, creative: boolean, fire = false, by: unknown = null): boolean {
+  hurt(c: Cart, damage: number, creative: boolean, fire = false, by: unknown = null, direct = false): boolean {
     if (c.dead) return true;
+    // (ContainerEntity.chestVehicleDestroyed: a player's own blow, DamageSource.getDirectEntity, angers the piglins about)
+    c.byPlayer = direct && (by as { isPlayer?: boolean } | null)?.isPlayer === true;
     c.hurtDir = -c.hurtDir; c.hurtTime = 10; c.damage = f(c.damage + f(damage * 10));
     this.h.onHurt?.(c, by);
     if ((creative || !(c.damage > 40)) && !(fire && c.type === 'tnt_minecart')) { if (creative) { this.discard(c); this.h.onDestroy?.(c, false); } return true; }

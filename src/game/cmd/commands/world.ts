@@ -80,8 +80,6 @@ export function placeBlock(c: Cmd, x: number, y: number, z: number, state: numbe
 for (const mode of ['', ' replace', ' keep', ' destroy', ' strict']) command('setblock pos block' + mode, (c) => {
   const g = c.g, p = blockPosOf(c.get<Coords>('pos'), c.src), b = c.get<BlockArg>('block'), state = stateOf(c, b), strict = mode === ' strict';
   checkLoaded(c, p);
-  // (no block of a debug world changes)
-  if (g.isDebugLevel(c.src.dim)) throw c.fail('commands.setblock.failed');
   // (keep: only where the block is air)
   if (mode === ' keep' && !(g.info.flags[g.world.getState(p[0], p[1], p[2])] & F.AIR)) throw c.fail('commands.setblock.failed');
   let needed = true;
@@ -102,7 +100,6 @@ function fill(c: Cmd, mode: string, filter: ((x: number, y: number, z: number) =
   // (BlockPosArgument.getLoadedBlockPos for both corners, and the chunks between)
   checkLoaded(c, a); checkLoaded(c, z2);
   for (let cx = lo[0] >> 4; cx <= hi[0] >> 4; cx++) for (let cz = lo[2] >> 4; cz <= hi[2] >> 4; cz++) if (!g.world.isLoaded(cx * 16, cz * 16)) throw c.fail('argument.pos.unloaded');
-  if (g.isDebugLevel(c.src.dim)) throw c.fail('commands.fill.failed');
   const air = { id: 'minecraft:air', tag: false, props: {}, nbt: null } as BlockArg, updates: [number, number, number, number][] = [];
   let n = 0;
   for (let z = lo[2]; z <= hi[2]; z++) for (let y = lo[1]; y <= hi[1]; y++) for (let x = lo[0]; x <= hi[0]; x++) {

@@ -11,7 +11,7 @@ import { Entities, type ItemEntity } from './entities';
 import { Orbs } from './xporbs';
 import { Enchantments } from './enchant';
 import { Recipes } from './recipes';
-import { EffectHolder, INSTANT_EFFECTS, potionEffects, type Effect } from './effects';
+import { EffectHolder, EFFECT_ADDED_SOUNDS, EFFECT_PARTICLES, INSTANT_EFFECTS, potionEffects, type Effect } from './effects';
 import { stewEffects } from './stew';
 import type { MenuHost } from './menu';
 import type { HurtSource, Mob } from './mobs/entity';
@@ -19,6 +19,7 @@ import { teleportTrail } from './mobs/entity';
 import { attributeValue, type AttributeModifier } from '../shared/itemdata';
 import { Attrs, sanitize } from './attributes';
 import { noCollision } from './mobs/physics';
+import { fluidProp, propsMatch } from '../gen/feat/rules';
 import { fallOn, fallDamage, landingDust, powderSnowSound, gaussian, splashEffect } from './falls';
 import type { GSource } from './vibrations';
 import { StatsCounter } from './stats';
@@ -82,8 +83,6 @@ let selfRef: Survival | null = null;
 const self = () => selfRef!;
 /** a consumable's effect entry: { id, duration, amplifier, ambient, show_particles, show_icon } */
 const effectOf = (x: any): Effect => ({ id: String(x.id).replace(/^minecraft:/, ''), dur: x.duration ?? 0, amp: x.amplifier ?? 0, ambient: !!x.ambient, particles: x.show_particles !== false, icon: x.show_icon !== false });
-/** MobEffect.withSoundOnAdded: the omens sound when they come */
-const OMEN_SOUNDS: Record<string, string> = { bad_omen: 'event.mob_effect.bad_omen', raid_omen: 'event.mob_effect.raid_omen', trial_omen: 'event.mob_effect.trial_omen' };
 export class Survival {
   mode: GameMode = 'survival'; /** MultiPlayerGameMode.previousLocalPlayerMode: what F3+N and the switcher go back to */ previousMode: GameMode | null = null; gameData: GameData;
   /** PlayerEnderChestContainer */
@@ -107,10 +106,12 @@ export class Survival {
     hurt: (type, amount, src) => { this.hurt(type, amount, src ?? null); }, heal: (n) => this.heal(n),
     exhaust: (n) => this.exhaust(n), feed: (food, sat) => this.eat(food, sat),
     get absorption() { return self().absorption; }, set absorption(v: number) { self().absorption = Math.max(0, Math.min(v, self().maxAbsorption)); },
-    // (MobEffect.createParticleOptions: Trial Omen and Raid Omen have particles of their own, not tinted)
-    particle: (id, color, ambient) => { const g = this.game, p = g.player, own = id === 'trial_omen' || id === 'raid_omen'; g.effects.spawn(own ? id : 'entity_effect', p.x + (Math.random() * 2 - 1) * 0.3, p.y + Math.random() * p.height, p.z + (Math.random() * 2 - 1) * 0.3, 1, 1, 1, own ? undefined : [((color >> 16) & 255) / 255, ((color >> 8) & 255) / 255, (color & 255) / 255, ambient ? 0.15 : 1]); },
-    added: (id) => { const s = OMEN_SOUNDS[id]; if (s) { const p = this.game.player; this.game.sounds.play(s, 1, 1, [p.x, p.y, p.z]); } },
+    // (MobEffect.createParticleOptions: the omens, wind charged, weaving, oozing, infested and freezing have particles of their
+    // own, not tinted)
+    particle: (id, color, ambient) => { const g = this.game, p = g.player, own = EFFECT_PARTICLES[id]; g.effects.spawn(own ?? 'entity_effect', p.x + (Math.random() * 2 - 1) * 0.3, p.y + Math.random() * p.height, p.z + (Math.random() * 2 - 1) * 0.3, 1, 1, 1, own ? undefined : [((color >> 16) & 255) / 255, ((color >> 8) & 255) / 255, (color & 255) / 255, ambient ? 0.15 : 1]); },
+    added: (id) => { const s = EFFECT_ADDED_SOUNDS[id]; if (s) { const p = this.game.player; this.game.sounds.play(s, 1, 1, [p.x, p.y, p.z]); } },
     special: (id, amp) => this.omenTick(id, amp),
+    freeze: (n) => this.freezeForTicks(n),
   });
   /** Player.raidOmenPosition: where the Raid Omen was taken up (the raid starts there when it runs out) */
   raidOmenPos: number[] | null = null;
@@ -146,14 +147,28 @@ export class Survival {
   fireTicks = 0; private tickCount = 0;
   /** Entity.ticksFrozen (powder snow: fully frozen at 140) and isInPowderSnow */
   ticksFrozen = 0; inPowderSnow = false;
+  /** Entity.extinguishSoundCooldown (26.4): the hiss of a fire put out is heard at most once a second */
+  private extinguishCooldown = 0;
+  /** Entity.playEntityOnFireExtinguishedSound (26.4): not again within a second */
+  extinguishedSound() {
+    if (this.extinguishCooldown > 0) return;
+    this.extinguishCooldown = 20;
+    const p = this.game.player; this.game.sounds.play('entity.generic.extinguish_fire', 0.7, 1.6 + (Math.random() - Math.random()) * 0.4, [p.x, p.y, p.z]);
+  }
   /** Entity.getPercentFrozen */
   get percentFrozen(): number { return Math.fround(Math.min(this.ticksFrozen, 140) / 140); }
   /** LivingEntity.canFreeze: not a spectator, and nothing of leather worn */
+  /**
+   * LivingEntity.canFreeze: not a spectator, nor one wearing something of freeze_immune_wearables (leather); then
+   * Entity.canFreeze (26.4): not while on fire
+   */
   canFreeze(): boolean {
     if (this.spectator) return false;
-    for (const slot of [36, 37, 38, 39]) { const it = this.inv.items[slot]; if (it && /^leather_(boots|leggings|chestplate|helmet)$/.test(it.id)) return false; }
-    return true;
+    for (const slot of [36, 37, 38, 39]) { const it = this.inv.items[slot]; if (it && this.items.inTag(it.id, 'freeze_immune_wearables')) return false; }
+    return !(this.fireTicks > 0);
   }
+  /** Entity.freezeForTicks: powder snow and the freezing effect add to the cold, up to fully frozen */
+  freezeForTicks(n: number) { if (this.canFreeze()) this.ticksFrozen = Math.min(140, this.ticksFrozen + n); }
   /** Player.attackStrengthTicker: ticks since the last swing, a miss or a change of the item in the main hand */
   attackTicker = 0; private lastMain: ItemStack | null = null; private lastMainId: string | null = null;
   /** ItemCooldowns: the tick a cooldown started and ends at, by item */
@@ -239,7 +254,7 @@ export class Survival {
     // a stack that lands, or lies on a sculk sensor or shrieker (ItemEntity: wool dampens; the thrower is its owner)
     const itemSrc = (e: ItemEntity) => ({ thing: 'item' as const, owner: e.thrower ? g.mobs.player : null, dampens: this.items.inTag(e.stack.id, 'dampens_vibrations'), gone: () => e.dead });
     this.entities.onLand = (e) => g.vibes.post('hit_ground', e.x, e.y, e.z, itemSrc(e), g.world.getState(Math.floor(e.x), Math.floor(e.y - 1.0e-5), Math.floor(e.z)));
-    this.entities.onSplash = (e) => splashEffect(g, e.x, e.y, e.z, e.vx, e.vy, e.vz, 0.25, 0.2, 'entity.generic.splash', 'entity.generic.splash', itemSrc(e));
+    this.entities.onSplash = (e, surface) => splashEffect(g, e.x, e.y, e.z, e.vx, e.vy, e.vz, 0.25, 0.2, 'entity.generic.splash', 'entity.generic.splash', itemSrc(e), surface);
     this.entities.onBounce = (e) => g.vibes.post('bounce', e.x, e.y, e.z, itemSrc(e));
     this.entities.onHurt = (e, by) => g.vibes.post('entity_damage', e.x, e.y, e.z, (by as GSource | null) ?? null);
     // Entity.handlePortal for an experience orb
@@ -474,22 +489,30 @@ export class Survival {
     if (t === 'all_of') { for (const q of e.effects ?? []) this.locationEffect(q, l, key, slot, became); return; }
     if (t === 'attribute') { if (became) { const list = this.locAttrs.get(key) ?? []; list.push({ type: String(e.attribute).replace(/^minecraft:/, ''), amount: this.ench.value(e.amount, l), operation: e.operation }); this.locAttrs.set(key, list); } return; }
     if (t === 'change_item_damage') { const idx = { feet: 36, legs: 37, chest: 38, head: 39, offhand: 40 }[slot] ?? this.inv.selected; this.damageSlot(idx, Math.trunc(this.ench.value(e.amount, l))); return; }
-    if (t === 'replace_disk') this.replaceDisk(e, l);
+    if (t === 'replace_disk') { const p = this.game.player; this.replaceDisk(e, l, p.x, p.y, p.z, this.game.mobs.player); }
+  }
+  /** a location effect at another entity (a sulfur cube's archetype, 26.4): of these only replace_disk acts there */
+  locationEffectAt(e: any, l: number, x: number, y: number, z: number, src: unknown, became: boolean) {
+    void became;
+    const t = String(e?.type ?? '').replace(/^minecraft:/, '');
+    if (t === 'all_of') { for (const q of e.effects ?? []) this.locationEffectAt(q, l, x, y, z, src, became); return; }
+    // (ReplaceDisk.apply, 26.4: a mob changes the blocks only where mobs may grief)
+    if (t === 'replace_disk' && this.game.rules.mobGriefing !== false) this.replaceDisk(e, l, x, y, z, src);
   }
   /**
    * ReplaceDisk.apply: the blocks within the radius around (and offset from) the player's block that pass the predicate
    * become the given block, each with its game event (frost walker's ice)
    */
-  private replaceDisk(e: any, l: number) {
-    const g = this.game, p = g.player, b = g.blocks, dist = Math.trunc(this.ench.value(e.radius, l)), height = Math.trunc(this.ench.value(e.height, l)), o = e.offset ?? [0, 0, 0];
+  private replaceDisk(e: any, l: number, px: number, py: number, pz: number, src: unknown) {
+    const g = this.game, b = g.blocks, dist = Math.trunc(this.ench.value(e.radius, l)), height = Math.trunc(this.ench.value(e.height, l)), o = e.offset ?? [0, 0, 0];
     const bs = e.block_state?.state ?? e.block_state ?? {}, name = String(bs.Name ?? bs.id ?? '').replace(/^minecraft:/, '');
     if (!b.has(name)) return;
     let st = b.id(name); for (const [k, v] of Object.entries(bs.Properties ?? bs.properties ?? {})) st = b.with(st, k, String(v));
-    const cx = Math.floor(p.x) + o[0], cy = Math.floor(p.y) + o[1], cz = Math.floor(p.z) + o[2], ev = e.trigger_game_event ? String(e.trigger_game_event).replace(/^minecraft:/, '') : null;
+    const cx = Math.floor(px) + o[0], cy = Math.floor(py) + o[1], cz = Math.floor(pz) + o[2], ev = e.trigger_game_event ? String(e.trigger_game_event).replace(/^minecraft:/, '') : null;
     for (let z = cz - dist; z <= cz + dist; z++) for (let y = cy; y <= cy + Math.min(height - 1, 0); y++) for (let x = cx - dist; x <= cx + dist; x++) {
-      const dx = x + 0.5 - p.x, dz = z + 0.5 - p.z;
+      const dx = x + 0.5 - px, dz = z + 0.5 - pz;
       if (!(dx * dx + dz * dz < dist * dist) || (e.predicate && !this.blockPred(e.predicate, x, y, z)) || g.world.getState(x, y, z) === st) continue;
-      if (g.sim.setBlock(x, y, z, st, 3) && ev) g.vibes.atBlock(ev, x, y, z, g.mobs.player);
+      if (g.sim.setBlock(x, y, z, st, 3) && ev) g.vibes.atBlock(ev, x, y, z, src as never);
     }
   }
   /** BlockPredicate for the enchantment effects (the ones frost walker uses, and the plain combinations) */
@@ -504,8 +527,10 @@ export class Survival {
       case 'matching_block_tag': return (g.worldgen.blockTags['minecraft:' + short(q.tag)] ?? []).map(short).includes(name);
       case 'matching_blocks': return inList(q.blocks, name);
       case 'matching_fluids': {
-        const fl = g.info.fluid[s], kind = fl & 3, src = (fl & 4) !== 0;
-        return kind !== 0 && inList(q.fluids, (src ? '' : 'flowing_') + (kind === 1 ? 'water' : 'lava'));
+        // (26.4: one fluid each, and the fluid state's properties, such as only sources)
+        const fl = g.info.fluid[s], kind = fl & 3, want = q.state as Record<string, any> | undefined;
+        const tagged = (v: unknown) => typeof v === 'string' && v.startsWith('#') ? (g.worldgen.fluidTags?.['minecraft:' + short(v.slice(1))] ?? []).map(short).includes(kind === 1 ? 'water' : 'lava') : inList(v, kind === 1 ? 'water' : 'lava');
+        return kind !== 0 && tagged(q.fluids) && propsMatch(want, (k) => fluidProp(fl, k));
       }
       case 'unobstructed': {
         // (nothing that blocks building in the block: the player, the mobs)
@@ -673,12 +698,17 @@ export class Survival {
     const ba = this.game.itemData.get(this.useItem.id, 'blocks_attacks'); if (!ba) return null;
     return this.ticksUsing >= Math.round((ba.block_delay_seconds ?? 0) * 20) ? this.useItem : null;
   }
-  /** LivingEntity.applyItemBlocking: how much of a blow the item held up takes (BlocksAttacks.resolveBlockedDamage) */
-  applyItemBlocking(type: string, damage: number, src: HurtSource | null): number { return damage > 0 ? this.applyBlocking(type, damage, src) : 0; }
-  private applyBlocking(type: string, damage: number, src: HurtSource | null): number {
-    const st = this.blockingItem(); if (!st) return 0;
+  /** LivingEntity.applyItemBlocking: how much of a blow the item held up takes (BlocksAttacks.resolveBlockedDamage), null for no block */
+  applyItemBlocking(type: string, damage: number, src: HurtSource | null): number | null { return this.applyBlocking(type, damage, src); }
+  /**
+   * LivingEntity.applyItemBlocking: what the item held up stops, or null when it stops nothing (26.4: an Optional, so a blow
+   * of nothing at all can be "blocked" too; an arrow that pierces goes through)
+   */
+  private applyBlocking(type: string, damage: number, src: HurtSource | null): number | null {
+    const st = this.blockingItem(); if (!st) return null;
     const g = this.game, p = g.player, ba = g.itemData.get(st.id, 'blocks_attacks'), DEG = Math.PI / 180;
-    if (ba.bypassed_by && BYPASSES_SHIELD.has(type)) return 0;
+    if (ba.bypassed_by && BYPASSES_SHIELD.has(type)) return null;
+    if (((src?.arrow as { pierce?: number } | undefined)?.pierce ?? 0) > 0) return null;
     // the angle between where the player looks (level with the ground) and where the blow comes from
     let angle = Math.PI;
     if (src && src.x !== undefined && src.z !== undefined) {
@@ -686,12 +716,20 @@ export class Survival {
       if (l < 1.0e-5) { tx = 0; tz = 0; } else { tx /= l; tz /= l; }
       angle = Math.acos(Math.min(Math.max(tx * -Math.sin(p.yaw * DEG) + tz * Math.cos(p.yaw * DEG), -1), 1));
     }
-    let blocked = 0;
-    for (const r of (ba.damage_reductions ?? [{ horizontal_blocking_angle: 90, base: 0, factor: 1 }]) as any[]) {
-      if (angle > Math.fround(DEG) * (r.horizontal_blocking_angle ?? 90)) continue;
-      blocked += Math.min(Math.max((r.base ?? 0) + (r.factor ?? 0) * damage, 0), damage);
-    }
-    blocked = Math.min(Math.max(blocked, 0), damage);
+    // BlocksAttacks.resolveBlockedDamage: each reduction (within its angle, of its damage types) takes its share; nothing at
+    // all is no block
+    const resolve = (dealt: number): number | null => {
+      let b = 0;
+      for (const r of (ba.damage_reductions ?? [{ horizontal_blocking_angle: 90, base: 0, factor: 1 }]) as any[]) {
+        if (angle > Math.fround(DEG) * (r.horizontal_blocking_angle ?? 90)) continue;
+        if (r.type !== undefined && !this.damageIn(type, r.type)) continue;
+        b = Math.fround(b + Math.min(Math.max(Math.fround((r.base ?? 0) + Math.fround((r.factor ?? 0) * dealt)), 0), dealt));
+      }
+      return b > 0 ? Math.min(b, dealt) : null;
+    };
+    // (26.4: a blow of nothing from a snowball is blocked as one of a point, and stops nothing)
+    if (damage <= 0) return src?.weapon && this.items.inTag(src.weapon, 'knocks_back_players_even_with_zero_damage') && resolve(1) !== null ? 0 : null;
+    const res = resolve(damage), blocked = res ?? 0;
     // BlocksAttacks.hurtBlockingItem: the item counts as used, and blows of some weight wear it
     this.stats.award('used', st.id);
     const wear = ba.item_damage ?? { threshold: 1, base: 0, factor: 1 }, itemDamage = blocked < (wear.threshold ?? 0) ? 0 : Math.floor((wear.base ?? 0) + (wear.factor ?? 0) * blocked);
@@ -711,7 +749,12 @@ export class Survival {
         if (ba.disabled_sound) g.sounds.play(String(ba.disabled_sound).replace(/^minecraft:/, ''), 0.8, 0.8 + Math.random() * 0.4, [p.x, p.y, p.z]);
       }
     }
-    return blocked;
+    return res;
+  }
+  /** a damage type in a HolderSet of damage types: a tag, one id or a list of ids */
+  private damageIn(type: string, set: unknown): boolean {
+    if (typeof set === 'string') return set.startsWith('#') ? this.ench.damageIs(type, set.slice(1).replace(/^minecraft:/, '')) : set.replace(/^minecraft:/, '') === type;
+    return Array.isArray(set) && set.some((x) => typeof x === 'string' && x.replace(/^minecraft:/, '') === type);
   }
   /** LivingEntity.knockback on the player: half of the motion is kept, the push comes on top, and on the ground it lifts */
   knockback(power: number, xd: number, zd: number) {
@@ -796,12 +839,14 @@ export class Survival {
       const diff = g.difficulty;
       if (diff === 0) amount = 0; else if (diff === 1) amount = Math.min(amount / 2 + 1, amount); else if (diff === 3) amount = (amount * 3) / 2;
     }
+    // (26.4: Player.hurtServer, a blow of nothing is nothing, unless its weapon knocks players back even so: a snowball)
+    if (immune || this.dead || this.health <= 0) return false;
+    if (!(amount > 0) && !(amount === 0 && src?.weapon && this.items.inTag(src.weapon, 'knocks_back_players_even_with_zero_damage'))) return false;
     if (IS_FIRE.has(type) && this.effects.has('fire_resistance')) return false;
     // whatever hurts a sleeper wakes them
-    if (g.sleep.sleeping && amount > 0 && !immune) g.sleep.stop(true);
-    if (immune || this.dead || this.health <= 0 || !(amount > 0)) return false;
-    const original = amount, blockedAmount = this.applyBlocking(type, amount, src), blocked = blockedAmount > 0;
-    amount -= blockedAmount;
+    if (g.sleep.sleeping) g.sleep.stop(true);
+    const original = amount, blockedAmount = this.applyBlocking(type, amount, src), blocked = blockedAmount !== null;
+    if (blocked) amount -= blockedAmount;
     // LivingEntity.hurtServer: a blow from above (a falling anvil or block) wears the helmet, which takes a quarter of it
     if (this.ench.damageIs(type, 'damages_helmet') && this.inv.items[39]) { this.hurtEquipment([39], amount); amount *= 0.75; }
     // LivingEntity.setLastHurtByMob: whoever is behind the blow
@@ -831,12 +876,13 @@ export class Survival {
     if (src?.by && !src.by.isPlayer && !blocked) this.postAttackOnMe(type, src.by as Mob);
     // LivingEntity.hurtServer: a totem of undying in a hand stops the death
     if (this.health <= 0 && !this.checkTotemDeathProtection(type)) this.die(type, src);
-    else if (full && !blocked) g.sounds.play(EFFECT_SOUNDS[d.effects ?? 'hurt'] ?? EFFECT_SOUNDS.hurt, 1, (Math.random() - Math.random()) * 0.2 + 1.0, [p.x, p.y, p.z]);
+    // (26.4: LivingEntity.getHurtSoundForDamage, none for a damage type of no_hurt_sound)
+    else if (full && !blocked && !this.ench.damageIs(type, 'no_hurt_sound')) g.sounds.play(EFFECT_SOUNDS[d.effects ?? 'hurt'] ?? EFFECT_SOUNDS.hurt, 1, (Math.random() - Math.random()) * 0.2 + 1.0, [p.x, p.y, p.z]);
     // (MobEffect.onMobHurt for a blow that got through: infested)
     if ((!blocked || amount > 0) && this.effects.has('infested')) g.mobs.infested(null);
     // LivingEntity.hurtServer: ENTITY_HURT_PLAYER, with the damage as it came and as it was after the shield
     g.advancements.entityHurtPlayer(g.advancements.dmgOf(type, src), original, amount, blocked);
-    if (blockedAmount > 0 && blockedAmount < 3.4028235e37) this.stats.custom('damage_blocked_by_shield', Math.round(Math.fround(blockedAmount * 10)));
+    if (blockedAmount !== null && blockedAmount < 3.4028235e37) this.stats.custom('damage_blocked_by_shield', Math.round(Math.fround(blockedAmount * 10)));
     return !blocked || amount > 0;
   }
   /**
@@ -1153,13 +1199,15 @@ export class Survival {
           // LivingEntity.decreaseAirSupply: the oxygen bonus (respiration) saves breath now and then
           const ob = this.attribute('oxygen_bonus', 0);
           if (!(ob > 0 && Math.random() >= 1 / (ob + 1))) this.air -= 1;
-          if (this.air <= -20) { this.air = 0; this.hurt('drown', 2); }
+          // (entity event 67, LivingEntity.makeDrownParticles, 26.4: eight bubbles from the eyes)
+          if (this.air <= -20) { this.air = 0; for (let i = 0; i < 8; i++) g.effects.spawn('bubble', p.x + (Math.random() - Math.random()), p.y + p.eyeHeight + (Math.random() - Math.random()), p.z + (Math.random() - Math.random()), p.vx, p.vy, p.vz); this.hurt('drown', 2); }
         } else if (this.air < 300 && (!fx.has('breath_of_the_nautilus') || fx.has('water_breathing') || fx.has('conduit_power'))) this.air = Math.min(this.air + 4, 300);
       } else if (this.air < 300) this.air = Math.min(this.air + 4, 300);
       // Entity.baseTick: lava and fire
+      this.extinguishCooldown--;
       if (p.inLava) { this.fireTicks = Math.max(this.fireTicks, 300); if (this.hurt('lava', 4)) g.sounds.play('entity.generic.burn', 0.4, 2.0 + Math.random() * 0.4, [p.x, p.y, p.z]); }
       if (this.fireTicks > 0) {
-        if (p.inWater || (!p.inLava && g.weather.inRain(p.x, p.y, p.z, p.y + p.height))) { this.fireTicks = 0; g.sounds.play('entity.generic.extinguish_fire', 0.7, 1.6 + (Math.random() - Math.random()) * 0.4, [p.x, p.y, p.z]); }
+        if (p.inWater || (!p.inLava && g.weather.inRain(p.x, p.y, p.z, p.y + p.height))) { this.fireTicks = 0; this.extinguishedSound(); }
         else { if (this.fireTicks % 20 === 0 && !p.inLava) this.hurt('on_fire', 1); this.fireTicks--; }
       }
       if (p.y < g.world.minY - 64) this.hurt('out_of_world', 4);
@@ -1170,10 +1218,11 @@ export class Survival {
     this.insideBlocks();
     // LivingEntity.aiStep, freezing: thawing out of powder snow, the slowness of the cold underfoot, and a hurt every two
     // seconds once frozen through
-    if (!this.inPowderSnow || !this.canFreeze()) this.ticksFrozen = Math.max(0, this.ticksFrozen - 2);
-    const on = g.world.getState(Math.floor(p.x), Math.floor(p.y - 0.2), Math.floor(p.z));
-    p.frost = this.ticksFrozen > 0 && !(info.flags[on] & F.AIR) ? Math.fround(-0.05 * this.percentFrozen) : 0;
-    if (this.tickCount % 40 === 0 && this.ticksFrozen >= 140 && this.canFreeze()) this.hurt('freeze', 1);
+    // (26.4: the freezing effect keeps the cold on as powder snow does, its slowness holds in the air too, and it hurts half
+    // as much again)
+    if (!this.canFreeze() || (!this.inPowderSnow && !this.effects.has('freezing'))) this.ticksFrozen = Math.max(0, this.ticksFrozen - 2);
+    p.frost = this.ticksFrozen > 0 ? Math.fround(-0.05 * this.percentFrozen) : 0;
+    if (this.tickCount % 40 === 0 && this.ticksFrozen >= 140 && this.canFreeze()) this.hurt('freeze', this.effects.has('freezing') ? 1.5 : 1);
     // Player.aiStep: items within one block around the player (half a block above and below) are picked up
     this.pickUp(runs);
     this.tickDestroy();
@@ -1244,7 +1293,7 @@ export class Survival {
     if (snow) {
       // (Entity.wasInPowderSnow for the next tick's move: the climb out with leather boots)
       this.inPowderSnow = true; p.wasInPowderSnow = true;
-      if (this.canFreeze()) this.ticksFrozen = Math.min(140, this.ticksFrozen + 1);
+      this.freezeForTicks(1);
       // Entity.clearFire
       this.fireTicks = Math.min(0, this.fireTicks);
     }
@@ -1257,8 +1306,8 @@ export class Survival {
       if (name === 'cactus') this.hurt('cactus', 1);
       // BaseFireBlock.entityInside: fire sets alight (the longer one stays, the longer one burns) and burns: 1 a hit, soul fire 2
       else if (name === 'fire' || name === 'soul_fire') {
-        // (InsideBlockEffectType.CLEAR_FREEZE)
-        this.ticksFrozen = 0;
+        // (InsideBlockEffectType.CLEAR_FREEZE: a freeze that ends is heard as a fire put out)
+        if (this.ticksFrozen > 0) { this.ticksFrozen = 0; this.extinguishedSound(); }
         if (this.invulnerable) this.fireTicks = Math.max(this.fireTicks, 1);
         else { let ft = this.fireTicks; if (ft < 0) ft++; else ft += 1 + Math.floor(Math.random() * 2); if (ft >= 0 && ft < 160) ft = 160; this.fireTicks = ft; }
         this.hurt('in_fire', name === 'fire' ? 1 : 2);
@@ -1274,7 +1323,7 @@ export class Survival {
         if (!(b[0] < x + 0.875 && b[3] > x + 0.125 && b[2] < z + 0.875 && b[5] > z + 0.125 && b[1] < y + top && b[4] > y + 0.25)) continue;
         if (name === 'lava_cauldron') { this.fireTicks = Math.max(this.fireTicks, this.invulnerable ? 1 : 300); if (this.hurt('lava', 4)) g.sounds.play('entity.generic.burn', 0.4, 2.0 + Math.random() * 0.4, [p.x, p.y, p.z]); }
         else if (this.fireTicks > 0) {
-          this.fireTicks = 0; g.sounds.play('entity.generic.extinguish_fire', 0.7, 1.6 + (Math.random() - Math.random()) * 0.4, [p.x, p.y, p.z]);
+          this.fireTicks = 0; this.extinguishedSound();
           // LayeredCauldronBlock.handleEntityOnFireInside (powder snow melts into water as it does)
           const lv = +blocks.get(st, 'level')! - 1, kind = name === 'powder_snow_cauldron' ? 'water_cauldron' : name, ns = lv <= 0 ? blocks.id('cauldron') : blocks.with(blocks.id(kind), 'level', String(lv));
           g.sim.setBlock(x, y, z, ns, 3); g.vibes.atBlock('block_change', x, y, z, null, ns);
@@ -1373,11 +1422,14 @@ export class Survival {
       const g = this.game, name = g.blocks.name(data);
       if (type === 2011 && !g.rules.entityDrops) return;
       if (g.info.isA(name, 'AnvilBlock')) g.sounds.play('block.anvil.destroy', 1, Math.random() * 0.1 + 0.9, [x + 0.5, y + 0.5, z + 0.5]);
-      // SpeleothemBlock.onBrokenAfterFall: a stalactite that comes down breaks with its own sound (level events 1045 and 1052)
-      else if (type === 2011 && g.info.isA(name, 'SpeleothemBlock')) g.sounds.play(name === 'sulfur_spike' ? 'block.sulfur_spike.land' : 'block.pointed_dripstone.land', 2, Math.random() * 0.1 + 0.9, [x + 0.5, y + 0.5, z + 0.5]);
+      // SpeleothemBlock.onBrokenAfterFall: a stalactite that comes down breaks with its own sound (level events 1045, 1052 and,
+      // 26.4, 1055 for an icicle)
+      else if (type === 2011 && g.info.isA(name, 'SpeleothemBlock')) g.sounds.play(name === 'sulfur_spike' ? 'block.sulfur_spike.land' : name === 'icicle' ? 'block.icicle.land' : 'block.pointed_dripstone.land', 2, Math.random() * 0.1 + 0.9, [x + 0.5, y + 0.5, z + 0.5]);
       // a suspicious block that finds nowhere to land is simply gone (FallingBlockEntity.disableDrop: no item, and without
       // a drop no onBrokenAfterFall either)
       if (type === 2011 && g.info.isA(name, 'BrushableBlock')) return;
+      // BrushableBlock.onBrokenAfterFall (a drop cancelled): it breaks where it is, with GameEvent.BLOCK_DESTROY at its middle
+      if (type === 2012 && g.info.isA(name, 'BrushableBlock')) { g.sim.event(2001, x, y, z, data); g.vibes.post('block_destroy', x + 0.5, y + 0.49, z + 0.5, null, data); return; }
       const item = g.info.blockData.get(name)?.item; if (type === 2011 && item && item !== 'air') this.entities.spawn(x + 0.5, y, z + 0.5, { id: item, count: 1 });
     }
     // FallingBlockEntity.tick: falling for half a minute (or out of the world) it is gone, its item dropped (not a suspicious block's)
@@ -1517,14 +1569,15 @@ export class Survival {
     // Block.playerDestroy: the mined statistic, and the exhaustion of breaking a block
     this.stats.award('mined', name);
     this.exhaust(0.005);
-    // IceBlock.playerDestroy: the drops (with silk touch, the ice), then without silk touch the ice melts: into water when
-    // something is below it, into nothing where water evaporates
-    if (name === 'ice') {
+    // IceBlock.playerDestroy (ice, frost walker's ice, brittle ice): the drops, then unless the tool has an enchantment that
+    // keeps ice from melting (prevents_ice_melting: silk touch) it melts: into nothing where water evaporates, else into what
+    // it melts into (water; brittle ice into air) over a block of ice_melts_when_destroyed_above or a liquid
+    if (info.isA(name, 'IceBlock')) {
       for (const s of this.loot.blockDrops({ state, x, y, z, tool, entity: true })) this.entities.popResource(x, y, z, s);
-      if (tool?.ench?.silk_touch) return;
+      if (tool?.ench && Object.keys(tool.ench).some((e) => this.ench.inTag(e, 'prevents_ice_melting'))) return;
       if (g.sim.waterEvaporates) { g.sim.setBlock(x, y, z, g.blocks.id('air'), 3); return; }
       const below = g.world.getState(x, y - 1, z);
-      if ((info.flags[below] & F.SOLID) !== 0 || (info.fluid[below] & 3) !== 0) g.sim.setBlock(x, y, z, g.blocks.id('water'), 3);
+      if (g.sim.rules.tag('ice_melts_when_destroyed_above')[below] === 1 || (info.flags[below] & F.LIQUID) !== 0) g.sim.setBlock(x, y, z, g.blocks.id(name === 'brittle_ice' ? 'air' : 'water'), 3);
       return;
     }
     for (const s of this.loot.blockDrops({ state, x, y, z, tool, entity: true, be })) this.entities.popResource(x, y, z, s);
@@ -1827,8 +1880,9 @@ export class Survival {
   get scoping(): boolean { return this.useRemaining > 0 && this.useKind === 'spyglass'; }
   private consumeEffects(s: ItemStack) {
     const g = this.game, p = g.player, c = g.itemData.get(s.id, 'consumable') ?? {}, drink = c.animation === 'drink';
-    const sound = (typeof c.sound === 'string' ? c.sound : c.sound?.sound_id ?? 'entity.generic.eat').replace(/^minecraft:/, '');
-    g.sounds.play(sound, drink ? 0.5 : Math.random() < 0.5 ? 0.5 : 1.0, drink ? 0.9 + Math.random() * 0.1 : 1.0 + 0.2 * (Math.random() - Math.random()), [p.x, p.y + p.eyeHeight, p.z]);
+    // (26.4: Consumable.sound is optional, nothing heard without one)
+    const sound = (typeof c.sound === 'string' ? c.sound : c.sound?.sound_id ?? '').replace(/^minecraft:/, '');
+    if (sound) g.sounds.play(sound, drink ? 0.5 : Math.random() < 0.5 ? 0.5 : 1.0, drink ? 0.9 + Math.random() * 0.1 : 1.0 + 0.2 * (Math.random() - Math.random()), [p.x, p.y + p.eyeHeight, p.z]);
     // Consumable.emitParticlesAndSounds: crumbs of what is eaten
     if (c.has_consume_particles !== false && !drink) this.itemParticles(s.id, 5);
   }

@@ -10,12 +10,19 @@ export interface WorldGenSettings { preset?: string; flat?: unknown; biome?: str
 export interface MeshOptions { ao: boolean; cutoutLeaves: boolean; blend: number }
 
 export const MIN_Y = -64, HEIGHT = 384, VOL = 16 * 16 * HEIGHT;
+/** where a block's biome is in Chunk.blockBiomes */
+export const blockBiomeCell = (x: number, y: number, z: number) => ((y - MIN_Y) << 8) | ((z & 15) << 4) | (x & 15);
 export interface GLMeshLike { free(): void; }
 export interface MeshSink { upload(c: Chunk, solid: ArrayBuffer, solidCount: number, trans: ArrayBuffer, transCount: number): void; drop(c: Chunk): void; }
 const key = (cx: number, cz: number) => (cx + 2097152) * 4194304 + (cz + 2097152);
 
 export class Chunk {
   blocks: Uint16Array | null = null; biomes: Uint8Array | null = null; wsWG: Int16Array | null = null; ofWG: Int16Array | null = null;
+  /**
+   * a biome per block (index y * 256 + z * 16 + x), once /fillbiome has changed some: 26.4 keeps a biome for every block;
+   * the others are worked out from the quart cells (`biomes`) by BiomeManager's zoom, as the game did when it made them
+   */
+  blockBiomes: Uint8Array | null = null;
   light: Uint8Array | null = null;
   /** x, y, z, state of the blocks in this chunk that block entity renderers draw (from the last mesh) */
   special: Int32Array | null = null;
@@ -96,6 +103,26 @@ export class World {
     const y = Math.min(Math.max(qy, MIN_Y >> 2), (MIN_Y >> 2) + 95) - (MIN_Y >> 2);
     c.biomes[y + ((qx & 3) + (qz & 3) * 4) * 96] = biome; c.unsaved = true; return true;
   }
+  /** the biome /fillbiome set for a block, or -1 (the chunk keeps none of its own: the zoom of its quart cells decides) */
+  blockBiome(x: number, y: number, z: number): number {
+    const c = this.chunks.get(key(x >> 4, z >> 4)), a = c?.blockBiomes; if (!a) return -1;
+    const ly = Math.min(Math.max(y, MIN_Y), MIN_Y + HEIGHT - 1) - MIN_Y;
+    return a[(ly << 8) | ((z & 15) << 4) | (x & 15)];
+  }
+  /**
+   * the biomes of a loaded chunk's blocks to be set one by one (FillBiomeCommand, 26.4): made the first time from `zoomed`
+   * (the biome each block has now); null when the chunk is not there
+   */
+  blockBiomesOf(cx: number, cz: number, zoomed: (x: number, y: number, z: number) => number): Uint8Array | null {
+    const c = this.chunks.get(key(cx, cz)); if (!c || !c.biomes) return null;
+    if (!c.blockBiomes) {
+      const a = new Uint8Array(VOL), x0 = cx << 4, z0 = cz << 4;
+      for (let ly = 0; ly < HEIGHT; ly++) for (let lz = 0; lz < 16; lz++) for (let lx = 0; lx < 16; lx++) a[(ly << 8) | (lz << 4) | lx] = zoomed(x0 + lx, MIN_Y + ly, z0 + lz);
+      c.blockBiomes = a;
+    }
+    c.unsaved = true;
+    return c.blockBiomes;
+  }
   /** ChunkMap.resendBiomesForChunks: the chunks and those around them are drawn again (their colours blend) */
   biomesChanged(chunks: [number, number][]) {
     const seen = new Set<Chunk>();
@@ -111,10 +138,10 @@ export class World {
    * (putRemote) and go when it says (forgetRemote), and one is drawn once it and its eight neighbours are in
    */
   remote = false;
-  putRemote(cx: number, cz: number, blocks: Uint16Array, biomes: Uint8Array) {
+  putRemote(cx: number, cz: number, blocks: Uint16Array, biomes: Uint8Array, blockBiomes: Uint8Array | null = null) {
     const c = this.chunk(cx, cz), had = !!c.blocks;
     // (decoN 9: as complete as a chunk of the game's own gets, for everything that asks whether a chunk is loaded)
-    c.blocks = blocks; c.biomes = biomes; c.rt = null; c.stage = 2; c.busy = false; c.unsaved = false; c.decoN = 9;
+    c.blocks = blocks; c.biomes = biomes; c.blockBiomes = blockBiomes; c.rt = null; c.stage = 2; c.busy = false; c.unsaved = false; c.decoN = 9;
     c.wsWG ??= new Int16Array(256); c.ofWG ??= new Int16Array(256);
     this.setLive(c, true);
     this.cacheKey = -1; this.touch();
@@ -125,9 +152,9 @@ export class World {
     }
   }
   /** ClientboundChunksBiomesPacket: a loaded chunk's biomes anew, drawn again with its neighbours (their blends change) */
-  replaceBiomes(cx: number, cz: number, biomes: Uint8Array) {
+  replaceBiomes(cx: number, cz: number, biomes: Uint8Array, blockBiomes: Uint8Array | null = null) {
     const c = this.get(cx, cz); if (!c || !c.blocks) return;
-    c.biomes = biomes; this.cacheKey = -1; this.touch();
+    c.biomes = biomes; c.blockBiomes = blockBiomes; this.cacheKey = -1; this.touch();
     for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
       const q = this.get(cx + dx, cz + dz);
       if (q && q.hasMesh) { q.rev++; q.soft = false; q.slow = false; this.stale.add(q); }
@@ -137,7 +164,7 @@ export class World {
     const c = this.get(cx, cz); if (!c || !c.blocks) return;
     this.onUnload(c);
     if (c.hasMesh) { this.sink.drop(c); c.hasMesh = false; }
-    c.blocks = null; c.rt = null; c.biomes = null; c.light = null; c.special = null; c.stage = 0; c.meshRev = 0; c.decoN = 0;
+    c.blocks = null; c.rt = null; c.biomes = null; c.blockBiomes = null; c.light = null; c.special = null; c.stage = 0; c.meshRev = 0; c.decoN = 0;
     this.setLive(c, false); this.stale.delete(c);
     this.cacheKey = -1; this.touch();
   }
@@ -302,12 +329,9 @@ export class World {
   lookOf: (s: number) => number = (s) => s; lightOf: (s: number) => number = (s) => s;
   /** how many blocks were set so far (what is drawn from the blocks of a place knows when to look again) */
   edits = 0;
-  /** Level.isDebug: the debug world's blocks never change (on the server: a server's world takes what it is sent) */
-  debugLevel = false;
   setState(x: number, y: number, z: number, s: number): boolean {
     // Level.isOutsideBuildHeight: nothing is set below or above the dimension's build range
     if (y < this.minY || y >= this.buildTop) return false;
-    if (this.debugLevel) return false;
     const c = this.at(x, z);
     if (!c || !c.blocks || c.decoN !== 9) return false;
     const i = ((y - MIN_Y) * 16 + (z & 15)) * 16 + (x & 15), old = c.blocks[i];
@@ -505,7 +529,7 @@ export class World {
     if (this.disposed) return;
     c.busy = false; this.touch();
     if (!s) { this.store.keys.delete(this.store.prefix + c.cx + ',' + c.cz); return; }
-    c.blocks = rleDecode(s.rle, VOL); c.rt = null; c.biomes = s.biomes; c.wsWG = s.wsWG; c.ofWG = s.ofWG; c.stage = 1; this.stats.loaded++;
+    c.blocks = rleDecode(s.rle, VOL); c.rt = null; c.biomes = s.biomes; c.blockBiomes = s.blockBiomes ?? null; c.wsWG = s.wsWG; c.ofWG = s.ofWG; c.stage = 1; this.stats.loaded++;
     c.post = s.post ? Array.from(s.post) : []; c.gticks = s.gticks ? Array.from(s.gticks) : []; c.saved = s.ticks ?? null; c.lightMarks = null; c.gen = s.gen ?? null;
     c.inhabited = s.inhabited ?? 0;
     this.setLive(c, !!s.live);
@@ -672,6 +696,7 @@ export class World {
   /** what is written to the store for a chunk */
   private packChunk(c: Chunk): { cx: number; cz: number; data: SavedChunk } {
     const data: SavedChunk = { stage: c.stage, rle: rleEncode(c.blocks!), biomes: c.biomes!, wsWG: c.wsWG!, ofWG: c.ofWG!, live: c.live };
+    if (c.blockBiomes) data.blockBiomes = c.blockBiomes;
     if (c.inhabited) data.inhabited = c.inhabited;
     if (c.live) { const t = this.packTicks(c); if (t && t.length) data.ticks = t; }
     else { if (c.post.length) data.post = Int32Array.from(c.post); if (c.gticks.length) data.gticks = Int32Array.from(c.gticks); if (c.gen) data.gen = c.gen; }
@@ -778,10 +803,10 @@ export class World {
     }
   }
   private requestMesh(c: Chunk, now: number, queue = false) {
-    const chunks = this.region(c, (n) => n.blocks), biomes = this.region(c, (n) => n.biomes);
+    const chunks = this.region(c, (n) => n.blocks), biomes = this.region(c, (n) => n.biomes), blockBiomes = this.region(c, (n) => n.blockBiomes);
     c.meshing = true; c.urgent = false; c.soft = true; c.slow = true; c.meshT = now; c.remeshJob = c.hasMesh; c.meshSeq = this.editSeq;
     if (c.remeshJob) this.remeshing++;
-    this.send({ type: 'mesh', cx: c.cx, cz: c.cz, msg: { type: 'mesh', cx: c.cx, cz: c.cz, rev: c.rev, chunks, biomes } }, queue);
+    this.send({ type: 'mesh', cx: c.cx, cz: c.cz, msg: { type: 'mesh', cx: c.cx, cz: c.cz, rev: c.rev, chunks, biomes, blockBiomes: blockBiomes.some((a) => a) ? blockBiomes : undefined } }, queue);
   }
   private unloadFar(ccx: number, ccz: number) {
     const lim = this.renderDist + 6;
@@ -797,7 +822,7 @@ export class World {
       this.onUnload(c);
       if (c.stage === 2) this.unsetDecorated(c);
       if (c.hasMesh) { this.sink.drop(c); c.hasMesh = false; }
-      c.blocks = null; c.rt = null; c.biomes = null; c.wsWG = null; c.ofWG = null; c.light = null; c.stage = 0; c.meshRev = 0;
+      c.blocks = null; c.rt = null; c.biomes = null; c.blockBiomes = null; c.wsWG = null; c.ofWG = null; c.light = null; c.stage = 0; c.meshRev = 0;
       c.post = []; c.gticks = []; c.gen = null; this.setLive(c, false); c.saved = null; c.lightMarks = null;
       if (c.decoN === 0 && c.stableN === 0 && c.liveN === 0) this.chunks.delete(k);
     }

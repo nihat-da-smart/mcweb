@@ -265,7 +265,8 @@ export class Sim {
     const s = this.get(x, y, z), b = this.blocks, name = b.name(s), isA = (c: string) => this.info.isA(name, c), on = (p: string) => b.get(s, p) === 'true';
     if (isA('BellBlock')) { const h = this.useH[this.sb[s]]; if (h) h(s, x, y, z, { facing: 2, face, hitY, emptyHand: true }); }
     else if (isA('BigDripleafBlock')) this.setTilt(s, x, y, z, 'full', 'block.big_dripleaf.tilt_down');
-    else if (isA('AmethystBlock')) this.sound('block.amethyst_block.chime', x, y, z, 1, 0.5 + this.random.nextFloat() * 1.2);
+    // (26.4: the clusters and buds chime through AmethystSoundUtils, ice crystals do not)
+    else if (isA('AmethystBlock') || isA('AmethystClusterBlock')) this.sound('block.amethyst_block.chime', x, y, z, 1, 0.5 + this.random.nextFloat() * 1.2);
     else if (isA('CampfireBlock')) { if (burning && !on('lit') && !on('waterlogged')) this.setBlock(x, y, z, b.with(s, 'lit', 'true'), 11); }
     else if (isA('AbstractCandleBlock')) { if (burning && !on('lit') && !on('waterlogged')) { this.setBlock(x, y, z, b.with(s, 'lit', 'true'), 11); this.gameEvent?.('block_change', x + 0.5, y + 0.5, z + 0.5, null); } }
     else if (isA('SpeleothemBlock')) { if (fastTrident && mayBreak) this.destroyBlock(x, y, z, true); }
@@ -275,19 +276,50 @@ export class Sim {
     let n = 0; for (let d = 0; d < 6; d++) if (this.sb[this.get(x + DX[d], y + DY[d], z + DZ[d])] === this.sb[s] && ++n >= limit) return false;
     return true;
   }
-  /** FrostedIceBlock.slightlyMelt: an age older, or at the last age it melts (true) */
+  /**
+   * CrackingIceBlock.slightlyMelt (frost walker's ice and brittle ice): an age older (brittle ice cracks audibly, and at its
+   * first crack shows it, levelEvent 2014), with GameEvent.BLOCK_CHANGE; or at the last age it melts (true)
+   */
   private slightlyMelt(s: number, x: number, y: number, z: number): boolean {
-    const age = +(this.blocks.get(s, 'age') ?? 0);
-    if (age < 3) { this.setBlock(x, y, z, this.blocks.with(s, 'age', String(age + 1)), 2); return false; }
+    const age = +(this.blocks.get(s, 'age') ?? 0), brittle = this.blocks.name(s) === 'brittle_ice';
+    if (age < 3) {
+      this.setBlock(x, y, z, this.blocks.with(s, 'age', String(age + 1)), 2);
+      if (brittle) { this.sound('block.brittle_ice.crack', x, y, z, 1, 1); if (age === 0) this.event(2014, x, y, z, s); }
+      this.gameEvent?.('block_change', x + 0.5, y + 0.5, z + 0.5, null, s);
+      return false;
+    }
     this.meltIce(s, x, y, z); return true;
   }
-  /** IceBlock.melt: into water (nothing where water evaporates), with GameEvent.BLOCK_DESTROY */
+  /** CrackingIceBlock.propagateMelting: the ice of its kind around ages too (and what does not melt yet is looked at again later) */
+  private propagateMelting(s: number, x: number, y: number, z: number) {
+    for (let d = 0; d < 6; d++) {
+      const nx = x + DX[d], ny = y + DY[d], nz = z + DZ[d], ns = this.get(nx, ny, nz);
+      if (this.sb[ns] === this.sb[s] && !this.slightlyMelt(ns, nx, ny, nz)) this.scheduleBlockTick(nx, ny, nz, this.sb[s], this.crackDelay(s));
+    }
+  }
+  /** CrackingIceBlock.getTickDelay: frost walker's ice 20 to 40 ticks, brittle ice 24 */
+  private crackDelay(s: number): number { return this.blocks.name(s) === 'brittle_ice' ? 24 : 20 + this.random.nextIntB(21); }
+  /**
+   * BrittleIceBlock.stepOn: something alive (not a stray or a frostbite, does_not_break_brittle_ice; a mob only where mobs
+   * may grief) cracks the ice it stands on, once each 24 ticks; ice that breaks brings its neighbours along
+   */
+  brittleStep(x: number, y: number, z: number) {
+    const s = this.get(x, y, z);
+    if (this.blocks.name(s) !== 'brittle_ice' || this.hasScheduledTick(x, y, z, this.sb[s])) return;
+    if (this.slightlyMelt(s, x, y, z)) this.propagateMelting(s, x, y, z);
+    this.scheduleBlockTick(x, y, z, this.sb[s], 24);
+  }
+  /**
+   * IceBlock.melt: GameEvent.BLOCK_DESTROY, then nothing where water evaporates, else what the ice melts into (water) with a
+   * neighbour update. Brittle ice just breaks (Level.destroyBlock, no drops)
+   */
   meltIce(s: number, x: number, y: number, z: number) {
+    if (this.blocks.name(s) === 'brittle_ice') { this.destroyBlock(x, y, z, false); return; }
+    this.gameEvent?.('block_destroy', x + 0.5, y + 0.5, z + 0.5, null, s);
     if (this.waterEvaporates) { this.removeBlock(x, y, z); return; }
     const water = this.blocks.id('water');
     this.setBlock(x, y, z, water, 3);
     this.neighborChanged(x, y, z, this.sb[water]);
-    this.gameEvent?.('block_destroy', x + 0.5, y + 0.5, z + 0.5, null, s);
   }
   /** BigDripleafBlock.setTiltAndScheduleTick: the leaf tips (a sound if given), and moves on after a while */
   private setTilt(s: number, x: number, y: number, z: number, tilt: string, sound: string | null) {
@@ -867,7 +899,8 @@ export class Sim {
       return;
     }
     if (this.container[state] !== 0) { this.placeLiquid(x, y, z, state, target); return; }
-    if (!(this.info.flags[state] & F.AIR)) { if (kind === LAVA) this.event(1501, x, y, z); /* water: the washed away block drops its items */ }
+    // (26.4) what the fluid washes away breaks like a mined block: particles, sound and drops (lava fizzes first)
+    if (!(this.info.flags[state] & F.AIR)) { if (kind === LAVA) this.event(1501, x, y, z); this.destroyBlock(x, y, z, true); }
     this.setBlock(x, y, z, this.legacyBlock(target), 3);
   }
   /** SimpleWaterloggedBlock.placeLiquid */
@@ -964,8 +997,15 @@ export class Sim {
     this.setBlock(x, y, z, col, 2);
     for (let py = y + 1; this.bubbleCanOccupy(this.get(x, py, z)); py++) if (!this.setBlock(x, py, z, col, 2)) return;
   }
-  /** LiquidBlock.shouldSpreadLiquid: lava touching water hardens on the spot */
+  /**
+   * LiquidBlock.shouldSpreadLiquid: lava touching water hardens on the spot; (26.4) water beside blue ice freezes into brittle
+   * ice
+   */
   private shouldSpreadLiquid(s: number, x: number, y: number, z: number): boolean {
+    if ((this.fl[s] & 3) === WATER) {
+      for (const [dx, dz] of [[0, 1], [-1, 0], [0, -1], [1, 0]]) if (this.blocks.name(this.get(x + dx, y, z + dz)) === 'blue_ice') { this.setBlock(x, y, z, this.blocks.id('brittle_ice'), 3); return false; }
+      return true;
+    }
     if ((this.fl[s] & 3) !== LAVA) return true;
     const b = this.blocks, soulSoil = b.name(this.get(x, y - 1, z)) === 'soul_soil';
     for (const d of LAVA_CONTACT) {
@@ -1072,17 +1112,10 @@ export class Sim {
       FrostedIceBlock: {
         onPlace: (s, x, y, z) => this.scheduleBlockTick(x, y, z, sb[s], 60 + this.random.nextIntB(61)),
         tick: (s, x, y, z) => {
-          if (this.random.nextIntB(3) === 0 || this.fewerFrosted(s, x, y, z, 4)) {
-            const light = this.meltLight?.(x, y, z) ?? 15;
-            if (light > 11 - +(b.get(s, 'age') ?? 0) - info.opacity[s] && this.slightlyMelt(s, x, y, z)) {
-              for (let d = 0; d < 6; d++) {
-                const nx = x + DX[d], ny = y + DY[d], nz = z + DZ[d], ns = this.get(nx, ny, nz);
-                if (sb[ns] === sb[s] && !this.slightlyMelt(ns, nx, ny, nz)) this.scheduleBlockTick(nx, ny, nz, sb[s], 20 + this.random.nextIntB(21));
-              }
-              return;
-            }
-          }
-          this.scheduleBlockTick(x, y, z, sb[s], 20 + this.random.nextIntB(21));
+          // FrostedIceBlock.shouldEnvironmentIncreaseCracking: a third of the time (always with fewer than four of its kind
+          // around), where it is bright enough
+          if ((this.random.nextIntB(3) === 0 || this.fewerFrosted(s, x, y, z, 4)) && (this.meltLight?.(x, y, z) ?? 15) > 11 - +(b.get(s, 'age') ?? 0) - info.opacity[s] && this.slightlyMelt(s, x, y, z)) this.propagateMelting(s, x, y, z);
+          else this.scheduleBlockTick(x, y, z, sb[s], 20 + this.random.nextIntB(21));
         },
         neighbor: (s, x, y, z, block) => { if (block === sb[s] && this.fewerFrosted(s, x, y, z, 2)) this.meltIce(s, x, y, z); },
       },
@@ -1195,10 +1228,12 @@ export class Sim {
           let dist = 7; const prevents = this.rules.tag('prevents_nearby_leaf_decay');
           for (let d = 0; d < 6; d++) {
             const n = this.get(x + DX[d], y + DY[d], z + DZ[d]);
-            dist = Math.min(dist, (prevents[n] ? 0 : b.hasProp(n, 'distance') ? +b.get(n, 'distance')! : 7) + 1);
+            dist = Math.min(dist, (prevents[n] ? 0 : info.isA(b.name(n), 'LeavesBlock') ? +b.get(n, 'distance')! : 7) + 1);
             if (dist === 1) break;
           }
-          this.setBlock(x, y, z, b.with(s, 'distance', String(dist)), 3);
+          // (26.4: set only when it changed)
+          const ns = b.with(s, 'distance', String(dist));
+          if (ns !== s) this.setBlock(x, y, z, ns, 3);
         },
       },
       SugarCaneBlock: { tick: surviveOrBreak }, CactusBlock: { tick: surviveOrBreak }, BambooStalkBlock: { tick: surviveOrBreak }, GrowingPlantBlock: { tick: surviveOrBreak },

@@ -3,6 +3,7 @@
 import type { Game } from '../../engine/game';
 import type { Box, Ent } from './ents';
 import { CmdError, type Source, type Vec3 } from './source';
+import { sinT, cosT } from '../../gen/num';
 
 /** MinMaxBounds: either end may be open */
 export interface Range { min?: number; max?: number }
@@ -102,13 +103,22 @@ export type Coords = { local: false; x: WC; y: WC; z: WC } | { local: true; left
 /** Coordinates.getPosition */
 export function posOf(c: Coords, src: Source): Vec3 {
   if (!c.local) { const p = src.pos; return [c.x.rel ? p[0] + c.x.v : c.x.v, c.y.rel ? p[1] + c.y.v : c.y.v, c.z.rel ? p[2] + c.z.v : c.z.v]; }
-  // LocalCoordinates.getPosition: along the source's facing, from its anchored position
-  const [yaw, pitch] = src.rot, p = src.anchored(), R = Math.PI / 180, f = Math.fround;
-  const yc = f(Math.cos((yaw + 90) * R)), ys = f(Math.sin((yaw + 90) * R)), xc = f(Math.cos(-pitch * R)), xs = f(Math.sin(-pitch * R));
-  const xcu = f(Math.cos((-pitch + 90) * R)), xsu = f(Math.sin((-pitch + 90) * R));
+  // LocalCoordinates.XYZ.getPosition: along the source's facing, from its anchored position (Mth.sin and cos: the table)
+  const [yaw, pitch] = src.rot, p = src.anchored(), f = Math.fround, R = f(Math.PI / 180);
+  const yc = cosT(f(f(yaw + 90) * R)), ys = sinT(f(f(yaw + 90) * R)), xc = cosT(f(-pitch * R)), xs = sinT(f(-pitch * R));
+  const xcu = cosT(f(f(-pitch + 90) * R)), xsu = sinT(f(f(-pitch + 90) * R));
   const fw: Vec3 = [yc * xc, xs, ys * xc], up: Vec3 = [yc * xcu, xsu, ys * xcu];
   const left: Vec3 = [-(fw[1] * up[2] - fw[2] * up[1]), -(fw[2] * up[0] - fw[0] * up[2]), -(fw[0] * up[1] - fw[1] * up[0])];
-  return [0, 1, 2].map((i) => p[i] + fw[i] * c.fwd + up[i] * c.up + left[i] * c.left) as Vec3;
+  return [0, 1, 2].map((i) => p[i] + (fw[i] * c.fwd + up[i] * c.up + left[i] * c.left)) as Vec3;
+}
+/** Vec2Argument and ColumnPosArgument: x and z, or (26.4) ^left ^forwards along the source's facing */
+export type Coords2 = [WC, WC] | { local: true; left: number; fwd: number };
+/** Coordinates.getPosition of two coordinates: x and z (LocalCoordinates.XZ.apply: only the yaw counts, the height stays) */
+export function xzOf(c: Coords2, src: Source): [number, number] {
+  if (Array.isArray(c)) { const p = src.pos; return [c[0].rel ? p[0] + c[0].v : c[0].v, c[1].rel ? p[2] + c[1].v : c[1].v]; }
+  const p = src.anchored(), f = Math.fround, a = f(f(src.rot[0] + 90) * f(Math.PI / 180)), yc = cosT(a), ys = sinT(a);
+  // (forwards (cos, 0, sin); left, its cross with up turned round: (sin, 0, -cos))
+  return [p[0] + (yc * c.fwd + ys * c.left), p[2] + (ys * c.fwd + -yc * c.left)];
 }
 /** Coordinates.getBlockPos: the block the position is in */
 export const blockPosOf = (c: Coords, src: Source): Vec3 => posOf(c, src).map(Math.floor) as Vec3;

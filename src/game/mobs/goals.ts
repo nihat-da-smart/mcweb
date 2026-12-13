@@ -482,7 +482,8 @@ export class ResetUniversalAngerTargetGoal extends Goal {
 }
 export class MeleeAttackGoal extends Goal {
   private recalc = 0; protected untilAttack = 0; private lastCheck = -100; private px = 0; private py = 0; private pz = 0; private path: ReturnType<Mob['nav']['createPath']> = null;
-  constructor(protected mob: Mob, private speed: number, private followUnseen: boolean) { super(); this.flags = MOVE | LOOK; }
+  /** (26.4: MeleeAttackGoal.attackInterval, twenty ticks unless given) */
+  constructor(protected mob: Mob, private speed: number, private followUnseen: boolean, protected attackInterval = 20) { super(); this.flags = MOVE | LOOK; }
   canUse() {
     const m = this.mob, time = m.world.gameTime();
     if (time - this.lastCheck < 20) return false;
@@ -518,7 +519,7 @@ export class MeleeAttackGoal extends Goal {
   /** MeleeAttackGoal.checkAndPerformAttack */
   protected checkAndPerformAttack(t: Target) { if (this.canPerformAttack(t)) { this.resetCooldown(); this.mob.attackTarget(t); } }
   protected canPerformAttack(t: Target): boolean { const m = this.mob; return this.untilAttack <= 0 && m.inMeleeRange(t) && m.canSee(t.x, t.eyeY, t.z); }
-  protected resetCooldown() { this.untilAttack = this.delay(20); }
+  protected resetCooldown() { this.untilAttack = this.delay(this.attackInterval); }
 }
 /**
  * SpearUseGoal: with a spear (a kinetic weapon) a monster closes in to its approach distance, charges with the spear held
@@ -566,7 +567,7 @@ export class ZombieAttackGoal extends MeleeAttackGoal {
   private raise = 0;
   start() { super.start(); this.raise = 0; }
   stop() { super.stop(); this.mob.aggressive = false; }
-  tick() { super.tick(); this.mob.aggressive = ++this.raise >= 5 && this.untilAttack < this.delay(20) / 2; }
+  tick() { super.tick(); this.mob.aggressive = ++this.raise >= 5 && this.untilAttack < this.delay(this.attackInterval) / 2; }
 }
 /** Spider.SpiderAttackGoal: in daylight the spider loses interest now and then */
 export class SpiderAttackGoal extends MeleeAttackGoal {
@@ -648,8 +649,9 @@ export class RangedBowAttackGoal extends Goal {
 }
 /** AbstractSkeleton.performRangedAttack: an arrow from just below the eyes, aimed a third of the way up the target and a little high for the distance */
 function performRangedAttack(m: Mob, t: Target, power: number) {
-  const ay = m.eyeY - 0.1, xd = t.x - m.x, yd = t.y + t.height * 0.3333333432674408 - ay, zd = t.z - m.z, dist = Math.sqrt(xd * xd + zd * zd);
-  m.world.shootArrow(m, m.x, ay, m.z, xd, yd + dist * 0.20000000298023224, zd, 1.6, rangedUncertainty(m), mobArrowDamage(m, power), m.def.arrowEffects?.map((e) => ({ ...e })));
+  const ay = m.eyeY - 0.10000000149011612, xd = t.x - m.x, yd = t.y + t.height * 0.3333333432674408 - ay, zd = t.z - m.z, dist = Math.sqrt(xd * xd + zd * zd);
+  // (Projectile.getTrajectoryCorrectionFactor, 26.4: four times the arrow's gravity)
+  m.world.shootArrow(m, m.x, ay, m.z, xd, yd + dist * 0.2, zd, 1.6, rangedUncertainty(m), mobArrowDamage(m, power), m.def.arrowEffects?.map((e) => ({ ...e })));
   m.playSound('entity.skeleton.shoot', 1, 1 / (m.rnd.float() * 0.4 + 0.8));
 }
 /** RestrictSunGoal: while the sun is up the mob plans no path out of the shade (it has no helmet to hide under) */

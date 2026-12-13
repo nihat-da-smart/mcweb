@@ -23,6 +23,8 @@ const SWIM_TIERS = [[1, 1], [3, 3], [5, 5], [6, 5], [7, 7], [10, 7]];
 /** Direction.Plane.HORIZONTAL: north, east, south, west */
 const HORIZONTAL = [[0, -1], [1, 0], [0, 1], [-1, 0]];
 const isWater = (w: MobWorld, x: number, y: number, z: number) => (w.info.fluid[w.getState(x, y, z)] & 3) === 1;
+/** FluidState.isSourceOfType(water) (26.4: what TryFindLandNearLiquid and the spawn look for) */
+const isWaterSource = (w: MobWorld, x: number, y: number, z: number) => (w.info.fluid[w.getState(x, y, z)] & 7) === 5;
 const hasFluid = (w: MobWorld, x: number, y: number, z: number) => (w.info.fluid[w.getState(x, y, z)] & 3) !== 0;
 const noCollisionShape = (w: MobWorld, s: number) => !w.info.shapes[w.info.collision[s]]?.length;
 
@@ -81,7 +83,7 @@ export class Frog extends BrainMob {
   constructor(w: MobWorld, def: MobDef) {
     super(w, def);
     this.lookCtl = new FrogLookControl(this);
-    this.malusOverride.set(PT.WATER, 4); this.malusOverride.set(PT.TRAPDOOR, -1);
+    this.malusOverride.set(PT.WATER, 4); this.malusOverride.set(PT.DROP_DOWN, -1);
     this.moveCtl = new SmoothSwimmingMoveControl(this, 85, 10, 0.02, 0.1, true);
     // Frog.FrogPathNavigation: an amphibious one that would rather swim near the surface
     this.nav.setAmphibious(true, (info, types, nc, shallow, sea) => { const e = new FrogNodeEvaluator(info, types, nc, shallow, sea); e.prefer = (s) => w.blockTag(s, 'frog_prefer_jump_to'); return e; });
@@ -130,7 +132,7 @@ export class Frog extends BrainMob {
     const s = w.getState(x, y, z), below = w.getState(x, y - 1, z);
     if (w.blockTag(s, 'frog_prefer_jump_to') || w.blockTag(below, 'frog_prefer_jump_to')) return true;
     const t = pathTypeAt(w, w.types, x, y, z), tb = pathTypeAt(w, w.types, x, y - 1, z);
-    return t !== PT.TRAPDOOR && (!(w.info.flags[s] & F.AIR) || tb !== PT.TRAPDOOR) ? LongJumpToRandomPos.defaultAcceptable(this, x, y, z) : true;
+    return t !== PT.DROP_DOWN && (!(w.info.flags[s] & F.AIR) || tb !== PT.DROP_DOWN) ? LongJumpToRandomPos.defaultAcceptable(this, x, y, z) : true;
   }
   // ---------------- the brain (FrogAi)
   /** HURT_BY, FROG_TEMPTATIONS, FROG_ATTACKABLES (the nearest small slime or magma cube within ten blocks it has not given up on), IS_IN_WATER */
@@ -229,12 +231,12 @@ export class Frog extends BrainMob {
     const M = this.mem, w = this.world;
     if (M.has('attack_target') || M.has('walk_target')) return;
     const bx = Math.floor(this.x), by = Math.floor(this.y), bz = Math.floor(this.z);
-    if (isWater(w, bx, by, bz)) return;
+    if (isWaterSource(w, bx, by, bz)) return;
     if (now < this.findShoreAt) { this.findShoreAt = now + 40; return; }
     for (const [x, y, z] of withinManhattan(bx, by, bz, range, range, range)) {
       if (x === bx && z === bz) continue;
       if (!noCollisionShape(w, w.getState(x, y, z)) || noCollisionShape(w, w.getState(x, y - 1, z))) continue;
-      if (!HORIZONTAL.some(([dx, dz]) => (w.info.flags[w.getState(x + dx, y, z + dz)] & F.AIR) !== 0 && isWater(w, x + dx, y - 1, z + dz))) continue;
+      if (!HORIZONTAL.some(([dx, dz]) => (w.info.flags[w.getState(x + dx, y, z + dz)] & F.AIR) !== 0 && isWaterSource(w, x + dx, y - 1, z + dz))) continue;
       M.set('look_target', trackBlock(x, y, z)); this.setWalk(trackBlock(x, y, z), speed, 0);
       break;
     }
@@ -247,7 +249,7 @@ export class Frog extends BrainMob {
     const bx = Math.floor(this.x), by = Math.floor(this.y) - 1, bz = Math.floor(this.z);
     for (const [dx, dz] of HORIZONTAL) {
       const x = bx + dx, z = bz + dz, s = w.getState(x, by, z);
-      if (this.faceUp(s) || !(isWater(w, x, by, z) || w.blockTag(s, 'supports_frogspawn'))) continue;
+      if (this.faceUp(s) || !(isWaterSource(w, x, by, z) || w.blockTag(s, 'supports_frogspawn'))) continue;
       if (!(w.info.flags[w.getState(x, by + 1, z)] & F.AIR)) continue;
       const spawn = w.blocks.id('frogspawn');
       w.setBlock(x, by + 1, z, spawn);

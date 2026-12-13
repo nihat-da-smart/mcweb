@@ -10,7 +10,7 @@ export interface FallOn {
 }
 
 /**
- * Block.fallOn and its overrides (SlimeBlock, HayBlock, HoneyBlock, PowderSnowBlock, PointedDripstoneBlock; farmland and
+ * Block.fallOn and its overrides (SlimeBlock, HayBlock, HoneyBlock, PowderSnowBlock, PointedDripstoneBlock, IcicleBlock; farmland and
  * turtle eggs only add to the default, and their callers do that part). Null when the block takes the whole fall: powder
  * snow (whose fall sound `powderSnowSound` gives) and a slime block landed on while sneaking.
  */
@@ -21,8 +21,9 @@ export function fallOn(blocks: Blocks, info: StateInfo, state: number, dist: num
     case 'hay_block': return { dist, mult: Math.fround(0.2), type: 'fall', honey: false };
     case 'honey_block': return { dist, mult: Math.fround(0.2), type: 'fall', honey: true };
     case 'powder_snow': return null;
-    case 'pointed_dripstone':
-      // a stalagmite's tip: two and a half blocks more, twice the damage
+    case 'pointed_dripstone': case 'icicle':
+      // SpeleothemBlock.fallOnDamage (pointed dripstone and, 26.4, icicles): a stalagmite's tip: two and a half blocks more,
+      // twice the damage
       if (blocks.get(state, 'vertical_direction') === 'up' && blocks.get(state, 'thickness') === 'tip') return { dist: dist + 2.5, mult: 2, type: 'stalagmite', honey: false };
       break;
   }
@@ -66,12 +67,14 @@ export interface FxHost {
  * Entity.doWaterSplashEffect: the sound of going into water (the high-speed one from a quarter volume on), bubbles and drops
  * around the spot, and GameEvent.SPLASH. `volMod` is a fifth for one that splashes by itself (0.9 when a rider steers it).
  */
-export function splashEffect(g: FxHost, x: number, y: number, z: number, vx: number, vy: number, vz: number, width: number, volMod: number, splash: string, highSplash: string, src: unknown) {
+export function splashEffect(g: FxHost, x: number, y: number, z: number, vx: number, vy: number, vz: number, width: number, volMod: number, splash: string, highSplash: string, src: unknown, surface = Math.floor(y) + 1) {
   const F2 = Math.fround(0.2), sp = Math.min(1, Math.fround(Math.fround(Math.sqrt(vx * vx * F2 + vy * vy + vz * vz * F2)) * Math.fround(volMod)));
   if (sp > 0) g.sounds.play(sp < 0.25 ? splash : highSplash, sp, 1 + (Math.random() - Math.random()) * 0.4, [x, y, z]);
-  const yt = Math.floor(y), n = Math.fround(1 + Math.fround(Math.fround(width) * 20));
-  for (let i = 0; i < n; i++) g.effects.spawn('bubble', x + (Math.random() * 2 - 1) * width, yt + 1, z + (Math.random() * 2 - 1) * width, vx, vy - Math.random() * F2, vz);
-  for (let i = 0; i < n; i++) g.effects.spawn('splash', x + (Math.random() * 2 - 1) * width, yt + 1, z + (Math.random() * 2 - 1) * width, vx, vy, vz);
+  // (26.4: the drops come up at the surface of the water it went into: `surface`, the top of the last block of water the box
+  // reaches, EntityFluidInteraction's tracker position)
+  const yt = Math.fround(surface), n = Math.fround(1 + Math.fround(Math.fround(width) * 20));
+  for (let i = 0; i < n; i++) g.effects.spawn('bubble', x + (Math.random() * 2 - 1) * width, yt, z + (Math.random() * 2 - 1) * width, vx, vy - Math.random() * F2, vz);
+  for (let i = 0; i < n; i++) g.effects.spawn('splash', x + (Math.random() * 2 - 1) * width, yt, z + (Math.random() * 2 - 1) * width, vx, vy, vz);
   g.vibes.post('splash', x, y, z, src);
 }
 

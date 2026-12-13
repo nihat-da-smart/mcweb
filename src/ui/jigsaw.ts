@@ -86,7 +86,7 @@ export class JigsawBlockEditScreen extends Screen {
   /** the priorities' tooltips (EditBox.setTooltip) */
   renderOver(g: Gfx, mx: number, my: number) {
     for (const [f, k] of [[this.selectionEdit, 'jigsaw_block.selection_priority.tooltip'], [this.placementEdit, 'jigsaw_block.placement_priority.tooltip']] as [TextField, string][]) {
-      if (mx >= f.x && my >= f.y && mx < f.x + f.w && my < f.y + f.h) { g.tooltip(g.wrap(this.tr(k), 170), mx, my); return; }
+      if (mx >= f.x && my >= f.y && mx < f.x + f.w && my < f.y + f.h) { g.widgetTooltip(g.split(this.tr(k), 170), mx, my, f.x, f.y, f.w, f.h); return; }
     }
   }
 }

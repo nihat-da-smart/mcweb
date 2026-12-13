@@ -141,7 +141,7 @@ export class Mounts {
    * only out of the water, a nautilus's only under it
    */
   private flightSound() {
-    const g = this.g, v = g.player.vehicle, ev = v instanceof HappyGhast ? 'entity.happy_ghast.riding' : v instanceof AbstractNautilus ? 'entity.nautilus.riding' : null;
+    const g = this.g, v = g.player.vehicle, ev = v instanceof HappyGhast ? 'entity.happy_ghast.riding' : v instanceof AbstractNautilus ? (v.def.type === 'zombie_nautilus' ? 'entity.zombie_nautilus.riding' : 'entity.nautilus.riding') : null;
     if (this.flight && (ev !== this.flightOf || !v || (v as { removed: boolean }).removed)) { this.flight.stop(); this.flight = null; this.flightOf = null; }
     if (!ev || !(v instanceof HappyGhast || v instanceof AbstractNautilus) || v.removed) return;
     if (!this.flight) { this.flight = g.sounds.loop(ev); this.flightOf = ev; }

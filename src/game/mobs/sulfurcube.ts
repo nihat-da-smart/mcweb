@@ -22,6 +22,8 @@ export interface CubeArchetype {
   contact: { type: string; amount: number | { min: number; max: number }; toSource: boolean } | null;
   hPower: number; vPower: number;
   hit: string; push: string; pushThreshold: number; pushCooldown: number;
+  /** (26.4) location_based_effects: conditional enchantment location effects (the cold one's frosted ice) */
+  locationEffects: { effect: any; requirements?: any }[];
 }
 /** SulfurCubeArchetype.DEFAULT_KNOCKBACK_MODIFIERS and DEFAULT_SOUND_SETTINGS */
 const DEFAULT_KB = [0.33, 0.06], DEFAULT_SOUNDS = { hit: 'entity.sulfur_cube.regular.hit', push: 'entity.sulfur_cube.regular.push', pushThreshold: 0.2, pushCooldown: 0.5 };
@@ -47,6 +49,7 @@ export function cubeArchetype(j: any): CubeArchetype {
     hPower: kb ? f(kb.horizontal_power) : DEFAULT_KB[0], vPower: kb ? f(kb.vertical_power) : DEFAULT_KB[1],
     hit: ss ? sound(ss.hit_sound) : DEFAULT_SOUNDS.hit, push: ss ? sound(ss.push_sound) : DEFAULT_SOUNDS.push,
     pushThreshold: ss ? ss.push_sound_impulse_threshold : DEFAULT_SOUNDS.pushThreshold, pushCooldown: ss ? ss.push_sound_cooldown : DEFAULT_SOUNDS.pushCooldown,
+    locationEffects: Array.isArray(j.location_based_effects) ? j.location_based_effects : [],
   };
 }
 /** what sulfur cubes need from the game */
@@ -61,10 +64,16 @@ export interface SulfurCubeHooks {
   signal(x: number, y: number, z: number): number;
   /** Leashable.dropLeash */
   dropLeash(m: SulfurCube): void;
+  /** ConditionalEffect.matches for a location effect of its archetype (the cube as THIS_ENTITY, at level 1) */
+  locationCond?(m: SulfurCube, requirements: any, active: boolean): boolean;
+  /** EnchantmentLocationBasedEffect.onChangedBlock at the cube (replace_disk) */
+  locationEffect?(m: SulfurCube, effect: any, becameActive: boolean): void;
 }
 
 export class SulfurCube extends Slime {
   private pushSoundCooldown = 0; private goalsOn = true;
+  /** (26.4) the block position the location effects last ran at, and which of its archetype's are on */
+  private lastBlock = ''; private activeLoc = new Set<number>(); private locArchetype: CubeArchetype | null = null;
   constructor(w: MobWorld, def: MobDef) {
     super(w, def);
     this.lookCtl = new SulfurCubeLookControl(this); this.moveCtl = new SulfurCubeMoveControl(this);
@@ -143,7 +152,24 @@ export class SulfurCube extends Slime {
     this.tickFuse(); if (this.removed) return;
     this.primeWhenPowered();
     this.equipmentChanged();
+    // (LivingEntity.baseTick: a new block position runs the location effects, SulfurCube.onChangedBlock)
+    const pos = Math.floor(this.x) + ',' + Math.floor(this.y) + ',' + Math.floor(this.z);
+    if (pos !== this.lastBlock) { this.lastBlock = pos; this.onChangedBlock(); }
     super.tick();
+  }
+  /**
+   * SulfurCube.onChangedBlock (26.4): each location effect of its archetype runs where its requirements hold (on the ground and
+   * riding nothing, for the cold one's frosted ice) and stops where they no longer do
+   */
+  private onChangedBlock() {
+    const a = this.archetype, h = this.hooks;
+    if (a !== this.locArchetype) { this.locArchetype = a; this.activeLoc.clear(); }
+    if (!a || !h?.locationCond || !h.locationEffect) return;
+    a.locationEffects.forEach((e, i) => {
+      const was = this.activeLoc.has(i);
+      if (h.locationCond!(this, e.requirements, was)) { h.locationEffect!(this, e.effect, !was); this.activeLoc.add(i); }
+      else this.activeLoc.delete(i);
+    });
   }
   /** SulfurCube.tickFuse: the fuse burns down, and at nothing the cube goes off (where TNT may) and is gone without a trace */
   private tickFuse() {
@@ -178,6 +204,8 @@ export class SulfurCube extends Slime {
    */
   private equipmentChanged() {
     const has = this.hasBody;
+    // (SulfurCube.collectEquipmentChanges, 26.4: the location effects of the old archetype stop; a new one's run at once)
+    if (this.archetype !== this.locArchetype) this.onChangedBlock();
     if (has && this.goalsOn) { this.goals.clear(); this.targets.clear(); this.setSpeed(0); this.goalsOn = false; }
     else if (!has && !this.goalsOn) { this.def.goals(this); this.goalsOn = true; }
   }
@@ -340,7 +368,8 @@ export class SulfurCube extends Slime {
    * False when it will not
    */
   equipItem(st: ItemStack): boolean {
-    if (this.baby) return false;
+    // (26.4: not while lit)
+    if (this.baby || this.primed) return false;
     const cur = this.bodyItem;
     if (cur) {
       if (cur.id === st.id) return false;

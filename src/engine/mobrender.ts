@@ -123,7 +123,7 @@ export class MobRenderer {
       const look = this.avatarLook?.(m); if (look) return [look.slim ? 'player_slim#main' : 'player#main', look.tex];
       const [skin, slim] = (m as unknown as { skin(): [string, boolean] }).skin(); return [slim ? 'player_slim#main' : 'player#main', skin];
     }
-    if (t === 'husk' || t === 'drowned') return baby ? [t + '_baby#main', `zombie/${t}_baby`] : [t + '#main', 'zombie/' + t];
+    if (t === 'husk' || t === 'drowned' || t === 'frostbite') return baby ? [t + '_baby#main', `zombie/${t}_baby`] : [t + '#main', 'zombie/' + t];
     if (t === 'iron_golem') return ['iron_golem#main', 'iron_golem/iron_golem'];
     if (t === 'snow_golem') return ['snow_golem#main', 'snow_golem/snow_golem'];
     if (t === 'villager') return baby ? ['villager_baby#main', 'villager/villager_baby'] : ['villager#main', 'villager/villager'];
@@ -864,6 +864,8 @@ export class MobRenderer {
     // the clothes of strays and bogged, the drowned's seaweed (SkeletonClothingLayer, DrownedOuterLayer)
     if (m.def.type === 'stray' || m.def.type === 'bogged') part(m.def.type + '#outer', `skeleton/${m.def.type}_overlay`, 0xffffff);
     if (m.def.type === 'drowned') part(m.baby ? 'drowned_baby#outer' : 'drowned#outer', m.baby ? 'zombie/drowned_outer_layer_baby' : 'zombie/drowned_outer_layer', 0xffffff);
+    // FrostbiteOuterLayer (26.4): the frost over a grown one
+    if (m.def.type === 'frostbite' && !m.baby) part('frostbite#outer', 'zombie/frostbite_outer_layer', 0xffffff);
     if (m.def.type === 'zombie_villager' || m.def.type === 'villager') this.villagerLayers(m, m.def.type, part);
     // WitherArmorLayer (an EnergySwirlLayer): at half health or less its armour shimmers over it
     if (m.def.type === 'wither' && m.health <= m.maxHealth / 2 && M.has('wither#armor')) {

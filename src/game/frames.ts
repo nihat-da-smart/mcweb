@@ -119,7 +119,8 @@ export class Frames {
     if (f.removed) return;
     f.removed = true;
     const c = this.center(f);
-    if (died) this.g.vibes.post('entity_die', c[0], c[1], c[2], by === 'player' ? this.g.mobs.player : null);
+    // (26.4: GameEvent.ENTITY_DIE from the frame itself; whoever broke it is behind it, getLastDamagingEntity)
+    if (died) this.g.vibes.post('entity_die', c[0], c[1], c[2], { thing: 'attached', owner: by === 'player' ? this.g.mobs.player : null });
     this.sound(f, 'break'); this.dropItem(f, by, true);
     this.changed(f, by === 'player');
   }
@@ -135,10 +136,10 @@ export class Frames {
     if (!g.rules.entityDrops) { if (item && by === null) g.maps?.removedFromFrame(item, f); return; }
     if (item) g.maps?.removedFromFrame(item, f);
     if (by === 'player' && g.survival.creative) return;
-    // HangingEntity.spawnAtLocation: a little out from the wall
-    const [x, y, z] = this.center(f), sx = x + DX[f.dir] * 0.15, sz = z + DZ[f.dir] * 0.15;
-    if (withFrame) g.survival.entities.spawn(sx, y, sz, { id: f.glow ? 'glow_item_frame' : 'item_frame', count: 1 });
-    if (item && Math.random() < f.dropChance) g.survival.entities.spawn(sx, y, sz, { ...item, count: 1 });
+    // HangingEntity.spawnAtLocation: a little out from the wall (26.4: a quarter lower from a frame facing down)
+    const F15 = Math.fround(0.15), [x, y, z] = this.center(f), sx = x + DX[f.dir] * F15, sz = z + DZ[f.dir] * F15, sy = y + (f.dir === 0 ? -0.25 : 0);
+    if (withFrame) g.survival.entities.spawn(sx, sy, sz, { id: f.glow ? 'glow_item_frame' : 'item_frame', count: 1 });
+    if (item && Math.random() < f.dropChance) g.survival.entities.spawn(sx, sy, sz, { ...item, count: 1 });
   }
   /** the frames a blast reaches break with everything in them (ServerExplosion.hurtEntities) */
   blast(hit: (x: number, y: number, z: number, eyeY: number, bb: number[]) => unknown, by: 'player' | null) {

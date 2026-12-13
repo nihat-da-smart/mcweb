@@ -190,7 +190,8 @@ export class TutorialToast implements Toast {
   render(g: Gfx) {
     const h = this.height();
     g.sprite('toast/tutorial', 0, 0, this.width(), h);
-    g.sprite('toast/' + this.icon, 6, 6, 20, 20);
+    // (Icons.SOCIAL_INTERACTIONS: 26.4 shows the pause menu's Other Players icon)
+    g.sprite(this.icon === 'social_interactions' ? 'pause_menu/other_players' : 'toast/' + this.icon, 6, 6, 20, 20);
     const top = 7 + Math.trunc((this.contentHeight() - this.lines.length * 11) / 2);
     this.lines.forEach((l, i) => g.formatted(l.text, 30, top + i * 11, l.color, false));
     if (this.progressable) {

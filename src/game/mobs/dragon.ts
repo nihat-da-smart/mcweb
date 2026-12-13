@@ -62,13 +62,17 @@ abstract class Phase {
   /** the target node on the inner rings without crystals, else on the outer one */
   protected ring(t: number, outer: boolean): number { if (outer) { t %= 12; if (t < 0) t += 12; } else { t -= 12; t &= 7; t += 12; } return t; }
 }
-/** AbstractDragonSittingPhase: arrows (and wind charges) that hit it are set alight and do nothing */
+/**
+ * AbstractDragonSittingPhase (26.4): what the damage type tag cannot_hurt_perching_ender_dragon names (arrows, thrown things,
+ * tridents, wind charges) does nothing, and what delivered it is set alight for a second
+ */
 abstract class Sitting extends Phase {
   get sitting(): boolean { return true; }
   onHurt(type: string, dmg: number, src: HurtSource | null): number {
-    if (!src?.arrow) return dmg;
-    src.arrow.fireTicks = Math.max(src.arrow.fireTicks, 20);
-    void type; return 0;
+    const w = this.d.world as { damageIs?(t: string, tag: string): boolean };
+    if (!(w.damageIs?.(type, 'cannot_hurt_perching_ender_dragon') ?? ['arrow', 'thrown', 'trident', 'wind_charge'].includes(type))) return dmg;
+    if (src?.arrow) src.arrow.fireTicks = Math.max(src.arrow.fireTicks, 20);
+    return 0;
   }
 }
 const distSq = (t: number[], d: EnderDragon) => (t[0] - d.x) ** 2 + (t[1] - d.y) ** 2 + (t[2] - d.z) ** 2;
@@ -552,7 +556,7 @@ export class EnderDragon extends Mob {
       const xdd = t[0] - this.x, zdd = t[2] - this.z; let ydd = t[1] - this.y;
       const dist = xdd * xdd + ydd * ydd + zdd * zdd, max = cur.flySpeed(), hd = Math.sqrt(xdd * xdd + zdd * zdd);
       if (hd > 0) ydd = clamp(ydd / hd, -max, max);
-      this.vy += ydd * 0.01;
+      this.vy += ydd * 0.1;
       this.yRot = wrap(this.yRot);
       const aim = norm(xdd, t[1] - this.y, zdd), dir = norm(Math.sin(this.yRot * RAD), this.vy, -Math.cos(this.yRot * RAD));
       const dot = Math.max(f(f(dir[0] * aim[0] + dir[1] * aim[1] + dir[2] * aim[2]) + 0.5) / 1.5, 0);

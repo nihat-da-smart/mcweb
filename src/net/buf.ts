@@ -53,8 +53,8 @@ export class Reader {
   }
   /** a rotation in 256ths of a turn (Mth.unpackDegrees) */
   angle(): number { return (this.i8() * 360) / 256; }
-  /** BitSet.valueOf(long[]): a VarInt count of longs */
-  bitSet(): bigint[] { const n = this.varInt(); const out: bigint[] = []; for (let i = 0; i < n; i++) out.push(this.i64()); return out; }
+  /** ByteBufCodecs.BIT_SET: BitSet.valueOf(byte[]), a VarInt count of bytes, the lowest bits first */
+  bitSet(): Uint8Array { return this.bytes(this.varInt()); }
   /** FixedBitSet of `bits` bits: ceil(bits / 8) bytes */
   fixedBitSet(bits: number): Uint8Array { return this.bytes(Math.ceil(bits / 8)); }
   opt<T>(f: () => T): T | null { return this.bool() ? f() : null; }
@@ -63,7 +63,7 @@ export class Reader {
   id(): string { return this.str(32767); }
   /** Vec3 as three doubles */
   vec3(): [number, number, number] { return [this.f64(), this.f64(), this.f64()]; }
-  /** LpVec3 (the low-precision motion of 26.3's entity packets) */
+  /** LpVec3 (the low-precision motion of 26.4's entity packets) */
   lpVec3(): [number, number, number] {
     const a = this.u8(); if (a === 0) return [0, 0, 0];
     const b = this.u8(), c = this.u32();
@@ -98,7 +98,7 @@ export class Writer {
   uuid(u: string) { const h = u.replace(/-/g, ''); for (let i = 0; i < 32; i += 2) this.u8(parseInt(h.slice(i, i + 2), 16)); return this; }
   pos(x: number, y: number, z: number) { return this.i64((BigInt(x & 0x3ffffff) << 38n) | (BigInt(z & 0x3ffffff) << 12n) | BigInt(y & 0xfff)); }
   angle(deg: number) { return this.u8(Math.floor((deg * 256) / 360)); }
-  bitSet(longs: bigint[]) { this.varInt(longs.length); for (const l of longs) this.i64(l); return this; }
+  bitSet(bytes: Uint8Array) { this.varInt(bytes.length); return this.bytes(bytes); }
   vec3(x: number, y: number, z: number) { return this.f64(x).f64(y).f64(z); }
   /** LpVec3.write: a small vector in three 15-bit fractions of a whole-number scale (two bits of it here, the rest after) */
   lpVec3(x: number, y: number, z: number) {

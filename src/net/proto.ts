@@ -4,6 +4,7 @@ import { Connection } from './connection';
 import { Reader, Writer } from './buf';
 import { readTag } from './nbt';
 import { PROTOCOL_VERSION, GAME_VERSION } from './packets';
+import { intentHost, type ServerAddress } from './address';
 import type { Tag } from '../game/cmd/tag';
 
 /** a component's NBT as the JSON-like value text rendering takes (strings, numbers, objects, lists) */
@@ -22,15 +23,16 @@ export function nbtJson(t: Tag | null): unknown {
 /** a component (ComponentSerialization's stream codecs: NBT) */
 export const readComponent = (r: Reader): unknown => nbtJson(readTag(r));
 
-/** ClientIntentionPacket */
-function handshake(c: Connection, host: string, port: number, intent: 1 | 2 | 3) {
-  c.send('intention', (w) => { w.varInt(PROTOCOL_VERSION); w.str(host); w.i16(port & 0xffff); w.varInt(intent); });
+/** ClientIntentionPacket: the host as ServerConnectionDetails gives it and the port that was reached */
+function handshake(c: Connection, a: ServerAddress, intent: 1 | 2 | 3) {
+  const to = c.resolved ?? { host: a.host, port: a.port };
+  c.send('intention', (w) => { w.varInt(PROTOCOL_VERSION); w.str(intentHost(a, to)); w.i16(to.port & 0xffff); w.varInt(intent); });
 }
 
 export interface ServerStatus { motd: unknown; online: number; max: number; sample: string[]; version: string; protocol: number; favicon: string | null; ping: number; secureChat: boolean }
 /** ServerStatusPinger.pingServer: the status, then a ping for the round trip */
-export async function pingServer(host: string, port: number): Promise<ServerStatus> {
-  const c = await Connection.open(host, port, 10000);
+export async function pingServer(a: ServerAddress): Promise<ServerStatus> {
+  const c = await Connection.open(a.host, a.port, 10000);
   return new Promise<ServerStatus>((resolve, reject) => {
     let status: ServerStatus | null = null, sent = 0;
     const timer = setTimeout(() => { c.close(); reject(new Error('Timed out')); }, 10000);
@@ -51,7 +53,7 @@ export async function pingServer(host: string, port: number): Promise<ServerStat
         clearTimeout(timer); c.close(); if (status) resolve(status);
       }
     };
-    handshake(c, host, port, 1); c.phase = 'status';
+    handshake(c, a, 1); c.phase = 'status';
     c.send('status_request');
   });
 }
@@ -65,6 +67,8 @@ export interface Configured {
   features: string[];
   /** the server's links, when it sent them while configuring */
   serverLinks?: { label: unknown; url: string }[];
+  /** BrandPayload: what the server calls itself (the debug screen shows it) */
+  serverBrand?: string;
   profile: { uuid: string; name: string };
 }
 export interface LoginHooks {
@@ -101,7 +105,14 @@ export function readServerLinks(r: Reader): { label: unknown; url: string }[] {
   return links;
 }
 /** ClientboundTransferPacket: the server sends the player on to another (ConnectScreen.startConnecting with a TransferState) */
-export class TransferError extends Error { constructor(readonly host: string, readonly port: number) { super('Transferred to ' + host + ':' + port); } }
+/** ClientboundTransferPacket: where the player is sent (26.4: with the properties the new address carries) */
+export class TransferError extends Error { constructor(readonly address: ServerAddress) { super('Transferred to ' + address.host + ':' + address.port); } }
+/** ClientboundTransferPacket's address: the host, the port, then the properties (26.4) */
+export function readTransfer(r: Reader): ServerAddress {
+  const host = r.str(), port = r.varInt(), props = new Map<string, string>(), n = r.varInt();
+  for (let i = 0; i < n; i++) { const k = r.str(); props.set(k, r.str()); }
+  return { host, port, props };
+}
 /** the cookies servers stored (ClientboundStoreCookiePacket), carried to a server the player is transferred to */
 export type Cookies = Map<string, Uint8Array>;
 /** ServerboundCookieResponsePacket: the cookie kept under the key, if any */
@@ -112,32 +123,43 @@ export function answerCookie(c: { send: Connection['send'] }, cookies: Cookies, 
 /** ClientboundStoreCookiePacket: kept for this server and those it transfers the player to (5120 bytes at most) */
 export function storeCookie(cookies: Cookies, key: string, payload: Uint8Array) { if (payload.length <= 5120) cookies.set(key.includes(':') ? key : 'minecraft:' + key, payload.slice()); }
 
-export async function login(host: string, port: number, name: string, info: ClientInfo, hooks: LoginHooks, transfer: { cookies: Cookies; transferred: boolean } = { cookies: new Map(), transferred: false }): Promise<{ conn: Connection; config: Configured; early: [string, Uint8Array][] }> {
+export async function login(a: ServerAddress, name: string, info: ClientInfo, hooks: LoginHooks, transfer: { cookies: Cookies; transferred: boolean } = { cookies: new Map(), transferred: false }): Promise<{ conn: Connection; config: Configured; early: [string, Uint8Array][] }> {
   const cookies = transfer.cookies;
   hooks.status('Connecting to the server...');
-  const c = await Connection.open(host, port);
+  const c = await Connection.open(a.host, a.port);
   const uuid = await offlineUuid(name);
   return new Promise((resolve, reject) => {
     const cfg: Configured = { registries: new Map(), registryData: new Map(), tags: new Map(), features: [], profile: { uuid, name } };
-    let done = false;
+    let done = false, pendingThreshold: number | null = null;
     const fail = (why: string) => { if (done) return; done = true; c.close(why); reject(new Error(why)); };
     c.onClose = (why) => { if (!done) { done = true; reject(new Error(why)); } };
     c.onPacket = (pkt, r) => {
       try {
         switch (pkt) {
           case 'login_disconnect': fail(textOf(JSON.parse(r.str(262144)))); return;
-          case 'hello': {
-            // ClientboundHelloPacket: an online server asks for encryption and a session (not supported yet)
-            r.str(20); r.byteArray(); r.byteArray(); const auth = r.bool();
+          case 'key': {
+            // ClientboundKeyPacket (26.4): an online server starts the key exchange of an encrypted, signed-in session (not
+            // supported yet): salt, server id, its key, whether the player is checked with Mojang
+            r.byteArray(); r.str(20); r.byteArray(); const auth = r.bool();
             fail(auth ? 'This server is in online mode: logging in with a Minecraft account is not supported yet (offline-mode servers work)' : 'Encrypted connections are not supported yet');
             return;
           }
-          case 'login_compression': c.setCompression(r.varInt()); return;
+          // ClientboundSetupCompressionPacket (26.4): the threshold, taken up when the login finishes with the compression flag
+          case 'setup_compression': pendingThreshold = r.varInt(); return;
+          // ClientboundApplyOptionsPacket: only after an encryption key, which an offline server does not send
+          case 'apply_options': fail('Encrypted connections are not supported yet'); return;
           case 'custom_query': { const tx = r.varInt(); c.send('custom_query_answer', (w) => { w.varInt(tx); w.bool(false); }); return; }
           case 'cookie_request': answerCookie(c, cookies, r.id()); return;
           case 'login_finished': {
             cfg.profile = { uuid: r.uuid(), name: r.str(16) };
-            c.send('login_acknowledged'); c.phase = 'configuration';
+            // (26.4: the profile's properties, the session id, then the options the connection takes up:
+            // ClientHandshakePacketListenerImpl.applyConnectionOptions, compression from the packets after this one in, and
+            // after the acknowledgement out)
+            r.list(() => { r.str(64); r.str(32767); r.opt(() => r.str(1024)); }); r.uuid();
+            const options = r.u8();
+            c.send('login_acknowledged');
+            if ((options & 2) !== 0 && pendingThreshold !== null) c.setCompression(pendingThreshold);
+            c.phase = 'configuration';
             hooks.status('Joining world...'); hooks.configuring?.();
             done = true;
             configure(c, cfg, info, hooks, cookies).then((early) => resolve({ conn: c, config: cfg, early }), reject);
@@ -146,7 +168,7 @@ export async function login(host: string, port: number, name: string, info: Clie
         }
       } catch (e) { fail('Packet error: ' + (e instanceof Error ? e.message : String(e))); }
     };
-    handshake(c, host, port, transfer.transferred ? 3 : 2); c.phase = 'login';
+    handshake(c, a, transfer.transferred ? 3 : 2); c.phase = 'login';
     c.send('hello', (w) => { w.str(name); w.uuid(uuid); });
   });
 }
@@ -158,11 +180,13 @@ export async function login(host: string, port: number, name: string, info: Clie
  */
 export function configure(c: Connection, cfg: Configured, info: ClientInfo | null, hooks: LoginHooks, cookies: Cookies): Promise<[string, Uint8Array][]> {
   return new Promise((resolve, reject) => {
-    let done = false;
+    let done = false, commands: Uint8Array | null = null;
     const fail = (why: string) => { if (done) return; done = true; c.close(why); reject(new Error(why)); };
     c.onClose = (why) => { if (!done) { done = true; reject(new Error(why)); } };
     if (info) {
       c.send('custom_payload', (w) => { w.str('minecraft:brand'); w.str('vanilla'); });
+      // (ModListPayload.createClient, 26.4: the vanilla client's list of mods, none)
+      c.send('custom_payload', (w) => { w.str('minecraft:mod_list'); w.varInt(0); });
       c.send('client_information', (w) => writeClientInfo(w, info));
     }
     c.onPacket = (pkt, r) => {
@@ -188,7 +212,10 @@ export function configure(c: Connection, cfg: Configured, info: ClientInfo | nul
           case 'update_tags': readTags(r, cfg.tags); return;
           case 'update_enabled_features': cfg.features = r.list(() => r.id()); return;
           case 'server_links': cfg.serverLinks = readServerLinks(r); return;
-          case 'custom_payload': case 'reset_chat': case 'custom_report_details': case 'clear_dialog': case 'show_dialog': case 'post_effects': return;
+          case 'custom_payload': { if (r.id() === 'minecraft:brand') cfg.serverBrand = r.str(); else r.rest(); return; }
+          case 'reset_chat': case 'custom_report_details': case 'clear_dialog': case 'show_dialog': case 'post_effects': return;
+          // (ClientCommonPacketListenerImpl.handleCommands: 26.4's tree may come while configuring; the game reads it when it takes over)
+          case 'commands': commands = r.b.slice(r.o); return;
           case 'cookie_request': answerCookie(c, cookies, r.id()); return;
           case 'store_cookie': { const key = r.id(); storeCookie(cookies, key, r.byteArray()); return; }
           case 'resource_pack_push': {
@@ -205,13 +232,13 @@ export function configure(c: Connection, cfg: Configured, info: ClientInfo | nul
           }
           case 'transfer': {
             // (ClientCommonPacketListenerImpl.handleTransfer: this connection ends, a new one goes to the address)
-            const th = r.str(), tp = r.varInt();
-            if (done) return; done = true; c.close('Transferred'); reject(new TransferError(th, tp)); return;
+            const to = readTransfer(r);
+            if (done) return; done = true; c.close('Transferred'); reject(new TransferError(to)); return;
           }
           case 'finish_configuration': {
             c.send('finish_configuration'); c.phase = 'play'; done = true;
             // (what arrives before the game takes over is kept for it, in order)
-            const early: [string, Uint8Array][] = [];
+            const early: [string, Uint8Array][] = commands ? [['commands', commands]] : [];
             c.onPacket = (n2, r2) => early.push([n2, r2.b.slice(r2.o)]);
             c.onClose = () => {};
             resolve(early);

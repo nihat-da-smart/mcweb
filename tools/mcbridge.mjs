@@ -1,10 +1,11 @@
 // The multiplayer bridge: a browser cannot open a TCP connection, so the game talks to a Minecraft server through this
 // small WebSocket relay. The page connects to /mcbridge on the server it came from, sends one text message naming the
-// server ({"host":"...","port":25565}), and from then on bytes go through both ways as binary messages. The dev and
+// server ({"host":"...","port":25565}), is told where that led ({"ok":true,"host":"...","port":...}), and from then on
+// bytes go through both ways as binary messages. The dev and
 // preview servers have it built in (vite.config.ts); `node tools/mcbridge.mjs [port]` runs it on its own.
 //
-// Only pages from the same origin may use it (a WebSocket request from another site is turned away). A server named
-// without a port is looked up as Minecraft does it: the SRV record _minecraft._tcp.<host>, else port 25565.
+// Only pages from the same origin may use it (a WebSocket request from another site is turned away). A server on the
+// default port is looked up as Minecraft does it: the SRV record _minecraft._tcp.<host>, else port 25565.
 import net from 'node:net';
 import dns from 'node:dns/promises';
 import crypto from 'node:crypto';
@@ -20,14 +21,18 @@ function frame(opcode, payload) {
   return Buffer.concat([head, payload]);
 }
 
-/** where a server name leads: the SRV record when no port was given (ServerNameResolver), else the name and port */
+/**
+ * where a server name leads (ServerNameResolver): on the default port its SRV record's target if it has one
+ * (ServerRedirectHandler, which names it absolutely, with the dot at the end), else the name and port
+ */
 async function resolve(host, port) {
-  if (port) return { host, port };
-  try {
-    const srv = await dns.resolveSrv('_minecraft._tcp.' + host);
-    if (srv.length) return { host: srv[0].name, port: srv[0].port };
-  } catch { /* none */ }
-  return { host, port: 25565 };
+  if (port === 25565 || !port) {
+    try {
+      const srv = await dns.resolveSrv('_minecraft._tcp.' + host);
+      if (srv.length) return { host: srv[0].name.endsWith('.') ? srv[0].name : srv[0].name + '.', port: srv[0].port };
+    } catch { /* none */ }
+  }
+  return { host, port: port || 25565 };
 }
 
 /** handles the upgrade of one request to the bridge; false when it is not for the bridge */

@@ -88,7 +88,8 @@ export class Ambience {
   private tickBiome() {
     const g = this.game, p = g.player, w = g.world;
     for (const [k, l] of this.loops) if (l.stopped) this.loops.delete(k);
-    const amb = g.env.point('audio/ambient_sounds', w.biomeQuart(Math.floor(p.x) >> 2, Math.floor(p.y) >> 2, Math.floor(p.z) >> 2)) as AmbientSounds;
+    // (26.4: the biome of the block the player is in)
+    const amb = g.env.point('audio/ambient_sounds', g.biomeIndexAt(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z))) as AmbientSounds;
     const loop = amb.loop ? short(amb.loop) : null;
     if (loop !== this.prevLoop) {
       this.prevLoop = loop;

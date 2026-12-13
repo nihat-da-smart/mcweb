@@ -163,7 +163,8 @@ export class Level {
   }
   /** BiomeManager.getBiome over the stored biomes of the region */
   biome(x: number, y: number, z: number): number {
-    const zm = this.gen.zoom; zm.locate(x, y, z);
+    // (26.4) ChunkAccess.getBiome: a biome per block, the height clamped to the world first
+    const zm = this.gen.zoom; zm.locate(x, Math.min(Math.max(y, this.minY), this.topY - 1), z);
     const qx = zm.qx, qy = zm.qy, qz = zm.qz, lcx = (qx >> 2) - this.cx0, lcz = (qz >> 2) - this.cz0;
     const arr = lcx < 0 || lcx >= this.w || lcz < 0 || lcz >= this.h ? null : this.biomes[lcz * this.w + lcx];
     if (!arr) return this.gen.storedBiome(qx, qy, qz);

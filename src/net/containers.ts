@@ -6,7 +6,7 @@
 import type { RemoteSession } from './session';
 import type { Reader, Writer } from './buf';
 import { ChestMenu, ShulkerBoxMenu, DispenserMenu, HopperMenu, FurnaceMenu, BrewingStandMenu, CrafterMenu, HorseInventoryMenu, Menu, Slot, type ClickType, type StackList, type MenuHost } from '../game/menu';
-import { ChestScreen, ShulkerBoxScreen, DispenserScreen, HopperScreen, FurnaceScreen, BrewingStandScreen, CraftingScreen, CrafterScreen, HorseInventoryScreen, AnvilScreen, GrindstoneScreen, EnchantmentScreen, SmithingScreen, StonecutterScreen, LoomScreen, CartographyScreen, BeaconScreen, MerchantScreen } from '../ui/containers';
+import { ChestScreen, JukeboxScreen, ShulkerBoxScreen, DispenserScreen, HopperScreen, FurnaceScreen, BrewingStandScreen, CraftingScreen, CrafterScreen, HorseInventoryScreen, AnvilScreen, GrindstoneScreen, EnchantmentScreen, SmithingScreen, StonecutterScreen, LoomScreen, CartographyScreen, BeaconScreen, MerchantScreen } from '../ui/containers';
 import { AnvilMenu, GrindstoneMenu } from '../game/anvilmenu';
 import { EnchantmentMenu } from '../game/enchantmenu';
 import { SmithingMenu, StonecutterMenu } from '../game/smithing';
@@ -154,6 +154,11 @@ export class RemoteContainers {
     const rows = /^generic_9x(\d)$/.exec(type);
     if (rows) { const n = +rows[1], m = new ChestMenu(h, [list(n * 9)], () => {}, n); return [m, new ChestScreen(g, m, title), data]; }
     switch (type) {
+      // JukeboxMenu (26.4): a chest of three rows that says which disc plays next (its one number: where the playlist is)
+      case 'jukebox': {
+        const items = list(27), m = new ChestMenu(h, [items], () => {}, 3);
+        return [m, new JukeboxScreen(g, m, title, () => bes.findNextPlaylistPos(items.items, data[0])), data];
+      }
       case 'generic_3x3': { const m = new DispenserMenu(h, list(9)); return [m, new DispenserScreen(g, m, title), data]; }
       case 'hopper': { const m = new HopperMenu(h, list(5)); return [m, new HopperScreen(g, m, title), data]; }
       case 'shulker_box': { const m = new ShulkerBoxMenu(h, list(27), () => {}); return [m, new ShulkerBoxScreen(g, m, title), data]; }

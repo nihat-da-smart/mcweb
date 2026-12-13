@@ -170,7 +170,7 @@ export function blockEntityData(g: Game, e: BlockEntity): Compound {
     }
     case 'brushable': if (!lootTable(c, e) && e.item) put(c, 'item', stackTag(e.item)); break;
     case 'gateway': put(c, 'Age', long(e.age ?? 0)); if (e.exit) put(c, 'exit_portal', intArray(e.exit)); if (e.exact) put(c, 'ExactTeleport', byte(1)); break;
-    case 'jukebox': if (e.items?.[0]) put(c, 'RecordItem', stackTag(e.items[0])); if (e.song) put(c, 'ticks_since_song_started', long(e.songTicks ?? 0)); break;
+    case 'jukebox': if (e.items?.[0]) put(c, 'RecordItem', stackTag(e.items[0])); if (e.song) put(c, 'ticks_since_song_started', long(e.songTicks ?? 0)); if (e.playlistPos !== undefined) put(c, 'playlist_position', int(e.playlistPos)); break;
     case 'lectern': if (e.item) { put(c, 'Book', stackTag(e.item)); put(c, 'Page', int(e.page ?? 0)); } break;
     case 'sign': put(c, 'front_text', signTextTag(e.front)); put(c, 'back_text', signTextTag(e.back)); put(c, 'is_waxed', byte(!!e.waxed)); break;
     case 'spawner': {
@@ -232,7 +232,7 @@ export function loadBlockEntityData(g: Game, e: BlockEntity, tag: Compound) {
     case 'decorated_pot': { const sh = getCompound(tag, 'sherds'), side = (k: string) => { const x = sh?.v.get(k); return x ? short_((x.t === 'string' ? x.v : getString(x as Compound, 'id')) ?? 'brick') : 'brick'; }; e.sherds = [side('back'), side('left'), side('right'), side('front')]; if (!loot()) { e.items = [stackOf(tag.v.get('item'), ok)]; } break; }
     case 'brushable': if (!loot()) e.item = stackOf(tag.v.get('item'), ok); break;
     case 'gateway': { const a = tag.v.get('Age'); e.age = isNumeric(a) ? Number(a.t === 'long' ? a.v : intValue(a)) : 0; const ex = tag.v.get('exit_portal'); if (ex?.t === 'int_array' && ex.v.length === 3) e.exit = ex.v.slice(); else delete e.exit; e.exact = getBool(tag, 'ExactTeleport', false); break; }
-    case 'jukebox': e.items = [stackOf(tag.v.get('RecordItem'), ok)]; break;
+    case 'jukebox': { e.items = [stackOf(tag.v.get('RecordItem'), ok)]; const pp = tag.v.get('playlist_position'); if (pp && isNumeric(pp)) e.playlistPos = intValue(pp); else delete e.playlistPos; break; }
     case 'lectern': { const b = stackOf(tag.v.get('Book'), ok); e.item = b; e.page = b ? getInt(tag, 'Page', 0) : 0; break; }
     case 'sign': {
       // (each message a text component: a string as it is, any other in its styles)

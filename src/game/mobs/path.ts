@@ -4,9 +4,14 @@ import { StateInfo, F } from '../../shared/stateinfo';
 
 // PathType ids and their default malus
 export const enum PT {
-  BLOCKED, OPEN, WALKABLE, WALKABLE_DOOR, TRAPDOOR, POWDER_SNOW, ON_TOP_OF_POWDER_SNOW, FENCE, LAVA, WATER, WATER_BORDER, RAIL, UNPASSABLE_RAIL, FIRE_IN_NEIGHBOR, FIRE,
-  DAMAGING_IN_NEIGHBOR, DAMAGING, DOOR_OPEN, DOOR_WOOD_CLOSED, DOOR_IRON_CLOSED, BREACH, LEAVES, STICKY_HONEY, COCOA, DAMAGE_CAUTIOUS, ON_TOP_OF_TRAPDOOR, BIG_MOBS_CLOSE_TO_DANGER,
+  BLOCKED, OPEN, WALKABLE, WALKABLE_DOOR, DROP_DOWN, POWDER_SNOW, ON_TOP_OF_POWDER_SNOW, FENCE, LAVA, WATER, WATER_BORDER, RAIL, UNPASSABLE_RAIL, FIRE_IN_NEIGHBOR, FIRE,
+  DAMAGING_IN_NEIGHBOR, DAMAGING, DOOR_OPEN, DOOR_WOOD_CLOSED, DOOR_IRON_CLOSED, BREACH, LEAVES, STICKY, AVOID_IN_AIR, DAMAGE_CAUTIOUS, ON_TOP_OF_DROP_DOWN, BIG_MOBS_CLOSE_TO_DANGER,
 }
+/** PathType.blockTag (26.4): the path types a block tag decides, in the order PathType.isForState is asked */
+const PT_TAGS: [number, string][] = [
+  [PT.OPEN, 'open'], [PT.DROP_DOWN, 'drop_down'], [PT.POWDER_SNOW, 'powder_snow'], [PT.RAIL, 'rails'], [PT.DAMAGING, 'damaging'], [PT.LEAVES, 'leaves'],
+  [PT.STICKY, 'sticky'], [PT.AVOID_IN_AIR, 'avoid_in_air'], [PT.DAMAGE_CAUTIOUS, 'damage_cautious'],
+];
 export const PT_MALUS = [-1, 0, 0, 0, 0, -1, 0, -1, -1, 8, 8, 0, -1, 8, 16, 8, -1, 0, -1, -1, 4, -1, 8, 0, 0, 0, 4];
 const f32 = Math.fround;
 
@@ -82,25 +87,24 @@ export interface PathMob {
   malusOverride?: Map<number, number>;
 }
 
-/** WalkNodeEvaluator.getPathTypeFromState for every block state */
+/**
+ * WalkNodeEvaluator.getPathTypeFromState for every block state (26.4): first the path types the block tags of pathfinding
+ * decide (air is open; trapdoors, lily pads and big dripleaf drop down; powder snow; rails; cactus and berry bushes hurt;
+ * leaves; honey sticks; cocoa is to be avoided in the air; wither roses and speleothems call for care), then lava, what burns,
+ * doors, fences, walls and shut gates, what cannot be walked through, water
+ */
 export function pathTypes(blocks: Blocks, info: StateInfo, tags: Record<string, string[]>): Uint8Array {
   const out = new Uint8Array(info.count), set = (t: string) => blocks.stateSet(tags['minecraft:' + t] ?? []);
-  const trapdoors = set('trapdoors'), speleo = set('speleothems'), fire = set('fire'), fences = set('fences'), walls = set('walls');
+  const fire = set('fire'), fences = set('fences'), walls = set('walls'), tagged = PT_TAGS.map(([t, n]) => [t, set('pathfinding/' + n)] as const);
   for (let s = 0; s < info.count; s++) {
     const name = blocks.name(s), fl = info.fluid[s] & 3, is = (c: string) => info.isA(name, c);
-    let t: number;
-    if (info.flags[s] & F.AIR) t = PT.OPEN;
-    else if (trapdoors[s] || name === 'lily_pad' || name === 'big_dripleaf') t = PT.TRAPDOOR;
-    else if (name === 'powder_snow') t = PT.POWDER_SNOW;
-    else if (name === 'cactus' || name === 'sweet_berry_bush') t = PT.DAMAGING;
-    else if (name === 'honey_block') t = PT.STICKY_HONEY;
-    else if (name === 'cocoa') t = PT.COCOA;
-    else if (name === 'wither_rose' || speleo[s]) t = PT.DAMAGE_CAUTIOUS;
-    else if (fl === 2) t = PT.LAVA;
-    else if (fire[s] || name === 'magma_block' || name === 'lava_cauldron' || (is('CampfireBlock') && blocks.get(s, 'lit') === 'true')) t = PT.FIRE;
+    let t = -1;
+    for (const [pt, st] of tagged) if (st[s]) { t = pt; break; }
+    if (t >= 0) { out[s] = t; continue; }
+    if (fl === 2) t = PT.LAVA;
+    // (NodeEvaluator.isBurningBlock)
+    else if (fire[s] || name === 'lava' || name === 'magma_block' || name === 'lava_cauldron' || (is('CampfireBlock') && blocks.get(s, 'lit') === 'true')) t = PT.FIRE;
     else if (is('DoorBlock')) t = blocks.get(s, 'open') === 'true' ? PT.DOOR_OPEN : info.extras[name]?.hand === false ? PT.DOOR_IRON_CLOSED : PT.DOOR_WOOD_CLOSED;
-    else if (is('BaseRailBlock')) t = PT.RAIL;
-    else if (is('LeavesBlock')) t = PT.LEAVES;
     else if (fences[s] || walls[s] || (is('FenceGateBlock') && blocks.get(s, 'open') !== 'true')) t = PT.FENCE;
     else if (!(info.flags[s] & F.PATH_LAND)) t = PT.BLOCKED;
     else t = fl === 1 ? PT.WATER : PT.OPEN;
@@ -156,7 +160,7 @@ export class WalkNodeEvaluator implements NodeEvaluator {
   getNeighbors(out: Node[], pos: Node): number {
     let p = 0, jumpSize = 0;
     const above = this.cached(pos.x, pos.y + 1, pos.z), current = this.cached(pos.x, pos.y, pos.z);
-    if (this.mob.malus(above) >= 0 && current !== PT.STICKY_HONEY) jumpSize = Math.floor(Math.max(1, this.mob.maxUpStep()));
+    if (this.mob.malus(above) >= 0 && current !== PT.STICKY) jumpSize = Math.floor(Math.max(1, this.mob.maxUpStep()));
     const posHeight = this.floorLevel(pos.x, pos.y, pos.z);
     for (let d = 0; d < 4; d++) {
       const n = this.findAcceptedNode(pos.x + HX[d], pos.y, pos.z + HZ[d], jumpSize, posHeight, d, current);
@@ -205,7 +209,7 @@ export class WalkNodeEvaluator implements NodeEvaluator {
     if (cost >= 0) best = this.nodeMax(x, y, z, type, cost);
     if (WalkNodeEvaluator.partial(current) && best && best.costMalus >= 0 && !this.canReachWithoutCollision(best)) best = null;
     if (type === PT.WALKABLE) return best;
-    if ((!best || best.costMalus < 0) && jumpSize > 0 && (type !== PT.FENCE || this.canWalkOverFences) && type !== PT.UNPASSABLE_RAIL && type !== PT.TRAPDOOR && type !== PT.POWDER_SNOW) {
+    if ((!best || best.costMalus < 0) && jumpSize > 0 && (type !== PT.FENCE || this.canWalkOverFences) && type !== PT.UNPASSABLE_RAIL && type !== PT.DROP_DOWN && type !== PT.POWDER_SNOW) {
       best = this.tryJumpOn(x, y, z, jumpSize, nodeHeight, dir, current);
     } else if (!this.amphibious() && type === PT.WATER && !this.canFloat) {
       // tryFindFirstNonWaterBelow
@@ -340,7 +344,7 @@ export class FlyNodeEvaluator extends WalkNodeEvaluator {
       const b = T[L.getState(x, y - 1, z)];
       if (b === PT.FIRE || b === PT.LAVA) t = PT.FIRE;
       else if (b === PT.DAMAGING) t = PT.DAMAGING;
-      else if (b === PT.COCOA) t = PT.COCOA;
+      else if (b === PT.AVOID_IN_AIR) t = PT.AVOID_IN_AIR;
       else if (b === PT.FENCE) { if (!(x === Math.floor(this.mob.x) && y - 1 === Math.floor(this.mob.y) && z === Math.floor(this.mob.z))) t = PT.FENCE; }
       else t = b !== PT.WALKABLE && b !== PT.OPEN && b !== PT.WATER ? PT.WALKABLE : PT.OPEN;
     }
@@ -371,10 +375,10 @@ export function pathTypeAt(level: PathLevel, types: Uint8Array, x: number, y: nu
     case PT.OPEN: case PT.WATER: case PT.LAVA: case PT.WALKABLE: return PT.OPEN;
     case PT.FIRE: return PT.FIRE;
     case PT.DAMAGING: return PT.DAMAGING;
-    case PT.STICKY_HONEY: return PT.STICKY_HONEY;
+    case PT.STICKY: return PT.STICKY;
     case PT.POWDER_SNOW: return PT.ON_TOP_OF_POWDER_SNOW;
     case PT.DAMAGE_CAUTIOUS: return PT.DAMAGE_CAUTIOUS;
-    case PT.TRAPDOOR: return PT.ON_TOP_OF_TRAPDOOR;
+    case PT.DROP_DOWN: return PT.ON_TOP_OF_DROP_DOWN;
   }
   // checkNeighbourBlocks
   for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) {
@@ -473,12 +477,12 @@ export class AmphibiousNodeEvaluator extends WalkNodeEvaluator {
   getNeighbors(out: Node[], pos: Node): number {
     let n = super.getNeighbors(out, pos);
     const above = this.cached(pos.x, pos.y + 1, pos.z), cur = this.cached(pos.x, pos.y, pos.z);
-    const jump = this.mob.malus(above) >= 0 && cur !== PT.STICKY_HONEY ? Math.floor(Math.max(1, this.mob.maxUpStep())) : 0;
+    const jump = this.mob.malus(above) >= 0 && cur !== PT.STICKY ? Math.floor(Math.max(1, this.mob.maxUpStep())) : 0;
     const h = this.floorLevel(pos.x, pos.y, pos.z);
     const up = this.findAcceptedNode(pos.x, pos.y + 1, pos.z, Math.max(0, jump - 1), h, -1, cur);
     const down = this.findAcceptedNode(pos.x, pos.y - 1, pos.z, jump, h, -1, cur);
     if (this.verticalValid(up, pos)) out[n++] = up!;
-    if (this.verticalValid(down, pos) && cur !== PT.TRAPDOOR) out[n++] = down!;
+    if (this.verticalValid(down, pos) && cur !== PT.DROP_DOWN) out[n++] = down!;
     if (this.prefersShallow) for (let i = 0; i < n; i++) if (out[i].type === PT.WATER && out[i].y < this.seaLevel - 10) out[i].costMalus++;
     return n;
   }

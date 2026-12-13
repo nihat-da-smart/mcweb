@@ -170,8 +170,11 @@ export class ArmorStand extends Mob {
     const st = this.world.blocks.id('oak_planks'), w = this.width / 4, h = this.height / 4, y = this.y + this.height * 0.6666667;
     for (let i = 0; i < 10; i++) { const px = this.x + g() * w, py = y + g() * h, pz = this.z + g() * w; this.world.blockDust?.(st, px, py, pz, Math.floor(px), Math.floor(py), Math.floor(pz), g() * 0.05, g() * 0.05, g() * 0.05); }
   }
-  /** ArmorStand.kill: gone at once, with GameEvent.ENTITY_DIE */
-  private kill(by: Target | null) { this.removed = true; this.gameEvent('entity_die', by ?? this); }
+  /**
+   * ArmorStand.kill: gone at once, with GameEvent.ENTITY_DIE (26.4: from the stand itself; whoever broke it is behind it,
+   * SculkShriekerBlockEntity.getLastDamagingEntity)
+   */
+  private kill(by: Target | null) { this.removed = true; this.gameEvent('entity_die', { thing: 'attached', owner: by }); }
   // ---------------- what it does not do
   protected serverAiStep() {}
   protected pushEntities() {}

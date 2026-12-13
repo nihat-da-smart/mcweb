@@ -179,7 +179,7 @@ export class HappyGhast extends BrainMob {
     const sp = f(f(f(this.flyingSpeedAttr) * 5) / 3);
     this.moveRelative(sp, ix, iy, iz);
     this.move(this.vx, this.vy, this.vz);
-    const k = this.inWater ? f(0.8) : this.inLava ? 0.5 : f(0.91);
+    const k = this.inLava ? 0.5 : this.inWater ? f(0.8) : f(0.91);
     this.vx *= k; this.vy *= k; this.vz *= k;
   }
   /** the harness drops with it (a guaranteed drop) */

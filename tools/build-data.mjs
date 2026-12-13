@@ -39,6 +39,9 @@ for (const n of files('loot_table')) { const j = read(path.join(root, 'loot_tabl
 // what tools turn blocks into when used on them (hoe, shovel, axe), and the named numbers of fuel and composting
 const transformers = {};
 for (const n of files('block_transformer')) transformers[n] = read(path.join(root, 'block_transformer', n + '.json'));
+// (26.4) what dispensers do with each item: the lists of dispense behaviours the items' dispense_behavior component names
+const dispenseBehaviors = {};
+for (const n of files('dispense_behavior')) dispenseBehaviors[n] = read(path.join(root, 'dispense_behavior', n + '.json'));
 const numbers = {};
 const numberKinds = {};
 for (const dir of ['context_int_provider', 'context_float_provider']) for (const n of files(dir)) { numbers[n] = read(path.join(root, dir, n + '.json')); numberKinds[n] = dir === 'context_int_provider' ? 'int' : 'float'; }
@@ -135,7 +138,7 @@ const damageTypes = raws('damage_type'), chatTypes = raws('chat_type'), variants
 // the game tests and their environments (GameTestInstance and TestEnvironmentDefinition)
 const testInstances = raws('test_instance'), testEnvironments = raws('test_environment');
 for (const r of ['wolf_variant', 'wolf_sound_variant', 'cat_variant', 'cat_sound_variant', 'pig_variant', 'pig_sound_variant', 'cow_variant', 'cow_sound_variant', 'chicken_variant', 'chicken_sound_variant', 'frog_variant', 'zombie_nautilus_variant']) variants[r] = raws(r);
-const out = { numberKinds, tagSources, dialogs, dialogTags, itemTags, entityTags, loot, predicates, recipes, transformers, numbers, jukeboxSongs, enchantments, enchantmentTags, damageTags, villagerTrades, tradeSets, tradeTags, trimMaterials, trimPatterns, paintings, paintingTags, bannerPatterns, bannerPatternTags, instruments, instrumentTags, trialSpawners, gameEventTags, sulfurCubeArchetypes, damageTypes, chatTypes, variants, testInstances, testEnvironments };
+const out = { numberKinds, tagSources, dialogs, dialogTags, itemTags, entityTags, loot, predicates, recipes, transformers, dispenseBehaviors, numbers, jukeboxSongs, enchantments, enchantmentTags, damageTags, villagerTrades, tradeSets, tradeTags, trimMaterials, trimPatterns, paintings, paintingTags, bannerPatterns, bannerPatternTags, instruments, instrumentTags, trialSpawners, gameEventTags, sulfurCubeArchetypes, damageTypes, chatTypes, variants, testInstances, testEnvironments };
 fs.writeFileSync(path.join(pub, 'gamedata.json'), JSON.stringify(out));
 console.log(`gamedata: ${Object.keys(itemTags).length} item tags, ${Object.keys(loot).length} loot tables, ${Object.keys(transformers).length} block transformers, ${Object.keys(predicates).length} predicates, ${Object.keys(recipes).length} recipes, ${(fs.statSync(path.join(pub, 'gamedata.json')).size / 1024).toFixed(0)} KB`);
 // advancements (story/root, recipes/misc/bread, ...) into a file of their own, with the minecraft: namespace taken off every

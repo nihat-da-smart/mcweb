@@ -75,7 +75,14 @@ export class Witch extends Raider {
 /** RangedAttackGoal: keeps closing in until it has seen the target for 5 ticks within the radius, throws every interval */
 export class RangedAttackGoal extends Goal {
   private seeTime = 0; private attackTime = -1; private t: Target | null = null;
-  constructor(private m: Mob & { throwAt(t: Target): void }, private speed: number, private intervalMin: number, private intervalMax: number, private radius: number) { super(); this.flags = MOVE | LOOK; }
+  /** (26.4: the intervals may be asked each time, as a frostbite's that follow the difficulty) */
+  private min: () => number; private max: () => number;
+  constructor(private m: Mob & { throwAt(t: Target, power: number): void }, private speed: number, intervalMin: number | (() => number), intervalMax: number | (() => number), private radius: number) {
+    super(); this.flags = MOVE | LOOK;
+    this.min = typeof intervalMin === 'number' ? () => intervalMin : intervalMin; this.max = typeof intervalMax === 'number' ? () => intervalMax : intervalMax;
+  }
+  /** RangedAttackGoal.stopWhenInRange (26.4): whether it stands still once the target is in range and seen */
+  protected stopWhenInRange(): boolean { return true; }
   canUse() { const t = this.m.target; if (t && t.alive) { this.t = t; return true; } return false; }
   canContinue() { return this.canUse() || (!!this.t && this.t.alive && !this.m.nav.isDone()); }
   stop() { this.t = null; this.seeTime = 0; this.attackTime = -1; }
@@ -84,14 +91,14 @@ export class RangedAttackGoal extends Goal {
     const m = this.m, t = this.t; if (!t) return;
     const d = m.distSq(t.x, t.y, t.z), see = m.canSee(t.x, t.eyeY, t.z);
     if (see) this.seeTime++; else this.seeTime = 0;
-    if (!(d > this.radius * this.radius) && this.seeTime >= 5) m.nav.stop(); else m.nav.moveToMob(t, this.speed);
+    if (!(d > this.radius * this.radius) && this.seeTime >= 5 && this.stopWhenInRange()) m.nav.stop(); else m.nav.moveToMob(t, this.speed);
     m.lookCtl.setLookAt(t.x, t.eyeY, t.z, 30, 30);
     if (--this.attackTime === 0) {
       if (!see) return;
-      const f = Math.sqrt(d) / this.radius;
-      m.throwAt(t);
-      this.attackTime = Math.floor(f * (this.intervalMax - this.intervalMin) + this.intervalMin);
-    } else if (this.attackTime < 0) this.attackTime = Math.floor(this.intervalMin + (Math.sqrt(d) / this.radius) * (this.intervalMax - this.intervalMin));
+      const f = Math.fround(Math.fround(Math.sqrt(d)) / this.radius);
+      m.throwAt(t, Math.min(Math.max(f, Math.fround(0.1)), 1));
+      this.attackTime = Math.floor(f * (this.max() - this.min()) + this.min());
+    } else if (this.attackTime < 0) this.attackTime = Math.floor(this.min() + (Math.sqrt(d) / this.radius) * (this.max() - this.min()));
   }
 }
 /** NearestHealableRaiderTargetGoal */

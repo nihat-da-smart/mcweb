@@ -15,6 +15,8 @@ export class TickRate {
   runs = true;
   // the sprint (ServerTickRateManager)
   private remaining = 0; private scheduled = 0; private spent = 0; private prevFrozen = false;
+  /** MinecraftServer.getCurrentSmoothedTickTime */
+  smoothedMs = 0;
   /** the time each of the last hundred ticks took, in milliseconds */
   private times = new Float64Array(SAMPLES); private timeAt = 0; private sum = 0; private count = 0;
   /** what a finished sprint reports (sent by whoever runs the ticks) */
@@ -52,6 +54,8 @@ export class TickRate {
   sprintSpent(ms: number) { this.spent += ms; }
   /** a tick took this long */
   record(ms: number) {
+    // (MinecraftServer.tickServer: smoothedTickTimeMillis)
+    this.smoothedMs = f(f(this.smoothedMs * f(0.8)) + f(f(ms) * f(0.19999999)));
     this.sum += ms - this.times[this.timeAt]; this.times[this.timeAt] = ms; this.timeAt = (this.timeAt + 1) % SAMPLES; if (this.count < SAMPLES) this.count++;
   }
   /** MinecraftServer.getAverageTickTimeNanos: over the samples taken (a hundred at most) */

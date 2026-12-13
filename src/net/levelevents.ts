@@ -28,8 +28,6 @@ export function levelEvent(g: Game, type: number, x: number, y: number, z: numbe
   switch (type) {
       case 1000: p('block.dispenser.dispense', 1.0, 1.0, 'block'); return true;
       case 1001: p('block.dispenser.fail', 1.0, 1.2, 'block'); return true;
-      case 1002: p('block.dispenser.launch', 1.0, 1.2, 'block'); return true;
-      case 1004: p('entity.firework_rocket.shoot', 1.0, 1.2, 'neutral'); return true;
       case 1015: p('entity.ghast.warn', 10.0, (R() - R()) * 0.2 + 1.0, 'hostile'); return true;
       case 1016: p('entity.ghast.shoot', 10.0, (R() - R()) * 0.2 + 1.0, 'hostile'); return true;
       case 1017: p('entity.ender_dragon.shoot', 10.0, (R() - R()) * 0.2 + 1.0, 'hostile'); return true;
@@ -60,11 +58,16 @@ export function levelEvent(g: Game, type: number, x: number, y: number, z: numbe
       case 1048: p('entity.skeleton.converted_to_stray', 2.0, (R() - R()) * 0.2 + 1.0, 'hostile'); return true;
       case 1049: p('block.crafter.craft', 1.0, 1.0, 'block'); return true;
       case 1050: p('block.crafter.fail', 1.0, 1.0, 'block'); return true;
-      case 1051: p('entity.wind_charge.throw', 0.5, 0.4 / (R() * 0.4 + 0.8), 'block'); return true;
       case 1052: p('block.sulfur_spike.land', 2.0, R() * 0.1 + 0.9, 'block'); return true;
+      // (26.4: an icicle that lands, and the conversions of the cold)
+      case 1055: p('block.icicle.land', 2.0, R() * 0.1 + 0.9, 'block'); return true;
+      case 1056: p('entity.zombie.converted_to_frostbite', 2.0, R() * 0.1 + 0.9, 'hostile'); return true;
+      case 1057: p('entity.frostbite.converted_to_zombie', 2.0, R() * 0.1 + 0.9, 'hostile'); return true;
+      case 1058: p('entity.drowned.converted_to_zombie', 2.0, (R() - R()) * 0.2 + 1.0, 'hostile'); return true;
       case 1053: case 1054: p('entity.splash_potion.break', 1.0, R() * 0.1 + 0.9, 'neutral'); return true;
       case 3001: p('entity.ender_dragon.growl', 64.0, 0.8 + R() * 0.3, 'hostile'); return true;
-      case 1009: if (data === 0) p('block.fire.extinguish', 0.5, 2.6 + (R() - R()) * 0.8, 'block'); else if (data === 1) p('entity.generic.extinguish_fire', 0.7, 1.6 + (R() - R()) * 0.4, 'block'); return true;
+      // (26.4: the fire's hiss whatever the data)
+      case 1009: p('block.fire.extinguish', 0.5, 2.6 + (R() - R()) * 0.8, 'block'); return true;
       // the jukebox: its song (the server's jukebox_song registry), or the end of it
       case 1010: { const song = g.remote?.ids.name('jukebox_song', data); if (song) g.recordEvent(x, y, z, song); return true; }
       case 1011: g.recordEvent(x, y, z, null); return true;

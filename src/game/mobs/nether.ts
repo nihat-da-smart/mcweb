@@ -263,7 +263,7 @@ export class Ghast extends Mob {
     const s = f(0.02);
     this.moveRelative(s, this.xxa, this.yya, this.zza);
     this.move(this.vx, this.vy, this.vz);
-    const k = this.inWater ? f(0.8) : this.inLava ? 0.5 : f(0.91);
+    const k = this.inLava ? 0.5 : this.inWater ? f(0.8) : f(0.91);
     this.vx *= k; this.vy *= k; this.vz *= k;
   }
   /** Ghast.hurtServer: its own kind of fireball sent back by a player kills it outright (despite its fire immunity) */
@@ -391,7 +391,7 @@ export function netherMobs(base: Record<string, MobDef>, slimeDef: MobDef, h: Ne
       },
     },
     wither_skeleton: {
-      ...skeleton, freezesInto: undefined, type: 'wither_skeleton', family: 'skeleton', fireImmune: true, immuneTo: ['wither'], width: 0.7, height: 2.4, eye: 2.1, babyWidth: 0.7, babyHeight: 2.4, babyEye: 2.1,
+      ...skeleton, freezesInto: undefined, preferredWeapons: undefined, type: 'wither_skeleton', family: 'skeleton', fireImmune: true, width: 0.7, height: 2.4, eye: 2.1, babyWidth: 0.7, babyHeight: 2.4, babyEye: 2.1,
       ridingOffset: 0.875, attackDamage: 4, shadow: 0.5, sounds: sounds('wither_skeleton'),
       // WitherSkeleton.populateDefaultEquipmentSlots: a stone sword (and no armour); then AbstractSkeleton.finalizeSpawn: its
       // enchantments and whether it picks up loot

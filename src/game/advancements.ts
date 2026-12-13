@@ -860,7 +860,8 @@ export class Advancements {
         }
         case 'equipment': {
           if (!e.living || !e.slot) return false;
-          for (const s of ['head', 'chest', 'legs', 'feet', 'body', 'mainhand', 'offhand']) if (v[s] !== undefined && !this.item(v[s], e.slot(s))) return false;
+          // (26.4: the saddle slot too)
+          for (const s of ['head', 'chest', 'legs', 'feet', 'body', 'saddle', 'mainhand', 'offhand']) if (v[s] !== undefined && !this.item(v[s], e.slot(s))) return false;
           break;
         }
         case 'vehicle': if (!this.entity(v, e.vehicle?.() ?? null, origin)) return false; break;
@@ -1021,6 +1022,7 @@ export class Advancements {
           case 'legs': return ar[2] ?? null;
           case 'feet': return ar[3] ?? null;
           case 'body': return (d.body as ItemStack | undefined) ?? null;
+          case 'saddle': return d.saddle && typeof d.saddle === 'object' ? (d.saddle as ItemStack) : d.saddle ? { id: 'saddle', count: 1 } : null;
         }
         return null;
       },

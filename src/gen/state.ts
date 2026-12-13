@@ -46,6 +46,11 @@ export class RandomState implements CompileEnv {
   randomFor(seedName: string): RandomSource { seedName = nsId(seedName); return this.legacy && seedName === 'minecraft:terrain' ? new LegacyRandom(this.seed) : this.random.fromHashOf(seedName); }
   /** CompileContext.createEndIslandRandom */
   endIslandRandom(): LegacyRandom { return new LegacyRandom(this.seed); }
+  /** RandomState.verticalAnchors: the noise settings' bottom and height and the sea level (VerticalAnchor.Context) */
+  verticalAnchors(): { minY: number; height: number; seaLevel: number } {
+    const s = this.data.settings ?? {};
+    return { minY: s.noise?.min_y ?? -64, height: s.noise?.height ?? 384, seaLevel: s.sea_level ?? 63 };
+  }
   factory(name: string): PosFactory {
     name = nsId(name); let fct = this.factories.get(name);
     if (!fct) { fct = this.random.fromHashOf(name).forkPositional(); this.factories.set(name, fct); }

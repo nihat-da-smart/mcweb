@@ -23,6 +23,7 @@ import { FORMAT_COLORS } from '../ui/gfx';
 import { TEAM_CODES } from '../game/cmd/text';
 import { CommandBlocks, GAME_MASTER_BLOCKS } from '../game/commandblocks';
 import { adventureAllows } from '../game/adventure';
+import { debugWorldEntities } from '../game/debugworld';
 /** the PlaceOnWaterBlockItem items: put on water by Item.use, not on the block clicked */
 const PLACE_ON_WATER = new Set(['lily_pad', 'frogspawn']);
 import { CommandBlockEditScreen } from '../ui/commandblock';
@@ -37,6 +38,7 @@ import { Bonemeal } from '../game/bonemeal';
 import { TestBlockEditScreen, TestInstanceBlockEditScreen } from '../ui/testblocks';
 import { Scoreboard } from '../game/scoreboard';
 import { Entities as CmdEntities } from '../game/cmd/ents';
+import { DebugOverlay, DebugOptionsScreen } from '../ui/debugscreen';
 import { CommandStorage } from '../game/cmd/storage';
 import { inStyle } from '../game/cmd/source';
 import { entityData, loadEntityData, uuidOfTag } from '../game/cmd/entitydata';
@@ -106,7 +108,7 @@ import { Sounds } from './sound';
 import { Icons } from '../ui/icons';
 import { Hud } from '../ui/hud';
 import { SubtitleOverlay } from '../ui/subtitles';
-import { ToastManager } from '../ui/toasts';
+import { ToastManager, TutorialToast } from '../ui/toasts';
 import { Advancements, stripNs } from '../game/advancements';
 import { EndFlash, directionFromRotation } from './endflash';
 import { Mods } from '../mods/mods';
@@ -121,7 +123,7 @@ import { Tutorial } from '../ui/tutorial';
 import { TitleScreen, PauseScreen, LoadingScreen, DeathScreen, WinScreen } from '../ui/screens';
 import { CreativeScreen } from '../ui/creative';
 import { ChatScreen } from '../ui/chatscreen';
-import { InventoryScreen, CraftingScreen, ChestScreen, FurnaceScreen, DispenserScreen, HopperScreen, EnchantmentScreen, AnvilScreen, MerchantScreen, GrindstoneScreen, BrewingStandScreen, SmithingScreen, StonecutterScreen, BeaconScreen, ShulkerBoxScreen, LoomScreen, CartographyScreen, CrafterScreen } from '../ui/containers';
+import { InventoryScreen, CraftingScreen, ChestScreen, JukeboxScreen, FurnaceScreen, DispenserScreen, HopperScreen, EnchantmentScreen, AnvilScreen, MerchantScreen, GrindstoneScreen, BrewingStandScreen, SmithingScreen, StonecutterScreen, BeaconScreen, ShulkerBoxScreen, LoomScreen, CartographyScreen, CrafterScreen } from '../ui/containers';
 import { CartographyMenu } from '../game/cartography';
 import { BeaconMenu } from '../game/beaconmenu';
 import { Signs } from '../game/signs';
@@ -307,6 +309,8 @@ export class Game {
    * come half way nearer each tick (Camera.eyeHeight). null: the player's own
    */
   spectated: Ent | null = null; private camEye = 0; private camEyeO = 0;
+  /** Camera.fogType as the last frame left it (0 none, 1 water, 2 lava, 3 powder snow): the FOV goes by it */
+  private camFogType = 0;
   /** GameRenderer.spectatedEntityPostEffect and spectatedEntityEffectActive (the F4 key turns it off and on) */
   private spectatedEffect: string | null = null; private spectatedEffectOn = false;
   /** ServerPlayer.setCamera: see through another entity (null, or the player: one's own eyes again), put there at once */
@@ -599,6 +603,13 @@ export class Game {
   dimAttr(name: string): any { return this.dimType()?.attributes?.['minecraft:' + name]; }
   /** Level.getBiome: the biome at a block (BiomeManager's fuzzy zoom), with its namespace */
   biomeNameAt: (x: number, y: number, z: number) => string = () => '';
+  /** the same as an index into the world's biome list (ChunkAccess.getBiome, the biome stored for the block since 26.4) */
+  biomeIndexAt: (x: number, y: number, z: number) => number = () => 0;
+  /**
+   * SpatialAttributeInterpolator.sampleBiomes (26.4): what the gaussian blend of the environment takes from a quart cell is
+   * the biome of the block at its middle
+   */
+  readonly biomeOfQuart = (qx: number, qy: number, qz: number): number => this.biomeIndexAt(qx * 4 + 2, qy * 4 + 2, qz * 4 + 2);
   dimType(dim = this.dim): any { return dim === OVERWORLD ? this.worldgen.dimension : this.worldgen.dims?.[dim]?.dimension ?? this.worldgen.dimension; }
   /** Level.isDebug: the dimension's generator is the debug world's (DebugLevelSource): none of its blocks change, nothing ticks there */
   isDebugLevel(dim = this.dim, save: SaveInfo | null = this.save_): boolean {
@@ -620,7 +631,11 @@ export class Game {
   get hotbar(): (ItemStack | null)[] { return this.survival.inv.items; }
   get slot(): number { return this.survival.inv.selected; }
   set slot(i: number) { this.survival.inv.selected = i; }
-  fps = 0; showDebug = false; highlightTimer = 0;
+  fps = 0; highlightTimer = 0;
+  /** DebugScreenOverlay and the list of its entries (Minecraft.debugEntries) */
+  readonly debugOverlay: DebugOverlay = new DebugOverlay(this);
+  /** the entities drawn in the last frame (LevelExtractor.getRenderedEntityCount) */
+  renderedEntities = 0; private shownEntities = 0;
   private acc = 0; private last = 0; private frames = 0; private fpsT = 0; private rand = Math.random;
   /** the game time this frame took, in ticks (DeltaTracker.getGameTimeDeltaTicks) */
   private frameTicks = 0;
@@ -955,7 +970,9 @@ export class Game {
     this.chatHud = new Chat(this);
     this.ui.hud = (g, partial) => { if (this.mode === 'play' && this.ready) this.hud.render(g, partial); };
     // DebugScreenOverlay: hidden with the rest of the interface unless a screen is open
-    this.ui.overlay = (g) => { if (this.mode === 'play' && this.ready && this.showDebug && (!this.options.hideGui || this.ui.screen)) this.hud.debug(g); };
+    // (Gui.extractRenderState: not behind the debug options, which draw it blurred themselves; DebugScreenOverlay: on any
+    // screen once the game is loaded, unless the interface is hidden over the world)
+    this.ui.overlay = (g) => { if (!(this.ui.screen instanceof DebugOptionsScreen) && (this.mode !== 'play' || !this.options.hideGui || this.ui.screen)) this.debugOverlay.render(g); else this.debugOverlay.clearColumns(); };
     // Gui.extractRenderState: the toasts over everything, then the loading overlay while it fades
     // (Gui.extractRenderState: the autosave indicator over the screen, under the toasts, while a world is drawn)
     this.ui.top = (g) => { if (this.mode === 'play' && this.ready) this.hud.savingIndicator(g, this.partialTick); this.toasts.render(g); const l = this.loading; if (l) { l.draw(g.ctx, g.width, g.height); if (l.done) this.loading = null; } };
@@ -1005,7 +1022,7 @@ export class Game {
     shadowSettings.on = o.entityShadows;
     this.renderer.cloudStatus = o.cloudStatus; this.renderer.cloudRange = o.cloudRange; if (this.renderer.clouds) this.renderer.clouds.range = o.cloudRange;
     this.renderer.chunkFade = o.chunkSectionFadeInTime; this.renderer.mipLevels = o.mipmapLevels; this.renderer.atlas?.setMipLevels(o.mipmapLevels);
-    this.renderer.textureFiltering = o.textureFiltering; this.renderer.maxAnisotropy = 1 << o.maxAnisotropyBit;
+    this.renderer.textureFiltering = o.textureFiltering; this.renderer.maxAnisotropy = 1 << o.maxAnisotropyBit; this.renderer.improvedFog = o.improvedFog;
     if (this.effects) this.effects.particleStatus = o.particles;
     if (this.tints) this.tints.blend = o.biomeBlendRadius;
     if (this.world && !this.world.disposed) this.world.setMeshOptions(this.meshOptions());
@@ -1080,7 +1097,6 @@ export class Game {
     const nW = Math.max(2, Math.min(8, (navigator.hardwareConcurrency || 4) - 2));
     const world = new World(this.blocks, this.info, this.renderer, store, seed.toString(), { grass: this.grass, foliage: this.foliage, dry: this.dry, meshOptions: this.meshOptions(), assets: this.openMeshAssets(), alpha: this.assets.atlas.alpha, worldgenOverlay: this.worldgenOverlay, templateFiles: this.templates.files(), dim, dimType: this.dimType(dim), worldGen: save.worldGen, settled: remote ? undefined : (await store.getMeta<[string, number[]][]>('settled:' + dim).catch(() => undefined)) ?? undefined }, nW);
     world.remote = !!remote;
-    world.debugLevel = !remote && this.isDebugLevel(dim, save);
     world.onError = (m) => console.error(m);
     world.renderDist = this.options.renderDistance;
     // nether portal blocks are counted as they come and go (PoiManager): the trips look for them
@@ -1121,7 +1137,11 @@ export class Game {
     this.player.onGlideWear = () => this.survival.damageSlot(38, 1);
     this.player.onGlide = () => { const p = this.player; this.vibes.post('elytra_glide', p.x, p.y, p.z, this.mobs.player); };
     // Entity.doWaterSplashEffect (Player: its own splash sounds), and the bounce off a block (ShelfMushroomBlock.bounceOn)
-    this.player.onSplash = () => { const p = this.player; splashEffect(this, p.x, p.y, p.z, p.vx, p.vy, p.vz, 0.6, 0.2, 'entity.player.splash', 'entity.player.splash.high_speed', this.mobs.player); };
+    {
+      const sb = this.blocks.stateBlock, endPortal = this.blocks.block('end_portal'), gateway = this.blocks.block('end_gateway'), nether = this.blocks.block('nether_portal');
+      this.player.portalEndsFall = (s) => sb[s] === endPortal || sb[s] === gateway || (sb[s] === nether && this.netherPortalDelay === 0);
+    }
+    this.player.onSplash = (surface) => { const p = this.player; splashEffect(this, p.x, p.y, p.z, p.vx, p.vy, p.vz, 0.6, 0.2, 'entity.player.splash', 'entity.player.splash.high_speed', this.mobs.player, surface); };
     this.player.onBounce = (effect, x, y, z) => { const p = this.player; bounceOn(this, effect, x, y, z, true); this.vibes.post('bounce', p.x, p.y, p.z, this.mobs.player); };
     this.player.leatherBoots = () => this.survival.inv.items[36]?.id === 'leather_boots';
     this.player.scoping = () => this.options.cameraType === 0 && this.survival.scoping;
@@ -1151,15 +1171,17 @@ export class Game {
     this.placement.powerState = (s, x, y, z) => this.sim.redstone.placementState(s, x, y, z);
     {
       const tints = (this.tints = new Tints(this.blocks, world.biomeNames, this.worldgen.biomes, this.grass, this.foliage, this.dry));
-      this.effects = new Effects(this.blocks, this.info, this.models, tints, world, (x, y, z) => world.biomeQuart(x >> 2, y >> 2, z >> 2));
+      this.effects = new Effects(this.blocks, this.info, this.models, tints, world, (x, y, z) => this.biomeIndexAt(x, y, z));
       this.effects.particleDefs = this.particleDefs;
       this.pickups.clear();
       this.applyVideo();
       this.effects.onDrip = (x, y, z) => this.sounds.play('block.beehive.drip', 0.3 + Math.random() * 0.7, 1, [x, y, z]);
       this.effects.gasReach = (x, sy, z, px, py, pz) => this.geysers.canReach(x, sy, z, px, py, pz);
       this.effects.onDripstoneDrip = (x, y, z, lava) => this.sounds.play(lava ? 'block.pointed_dripstone.drip_lava' : 'block.pointed_dripstone.drip_water', 0.3 + Math.random() * 0.7, 1, [x, y, z]);
+      this.effects.onBubblePop = (x, y, z) => this.sounds.play('block.bubble_column.bubble_pop', 1, 1, [x, y, z]);
       this.hand.reset(); this.missTime = 0; this.rightClickDelay = 0; this.destroyDelay = 0; this.options.keys.releaseAll(); this.options.keys.resetToggleKeys();
-      this.options.cameraType = 0; this.chatHud.clear(false); this.cursor.stack = null;
+      // (a server's chat goes on: what it said while the world opened, the player joining, stays; Hud.onDisconnected clears it)
+      this.options.cameraType = 0; if (!remote) this.chatHud.clear(false); this.cursor.stack = null;
     }
     {
       // render and light classes of block states, filled in on demand
@@ -1224,11 +1246,12 @@ export class Game {
       // the game rules the creation screen set (WorldCreationUiState.getGameRules)
       if (save.initialRules) for (const [k, v] of Object.entries(save.initialRules)) if (RULE_BY_ID.has(k) && typeof v === typeof RULE_BY_ID.get(k)!.def) setRule(this, k, v);
       if (dim === OVERWORLD && this.isDebugLevel(OVERWORLD, save)) {
-        // MinecraftServer.setInitialSpawn and setupDebugLevel: a Debug Mode world's spawn is at 0, 80, 0, its difficulty
-        // peaceful and locked, its weather and time standing (at noon), its player a spectator
+        // MinecraftServer.setInitialSpawn and setupDebugLevel (26.4): a Debug Mode world's spawn is at 0, 80, 0, its
+        // difficulty normal and locked, its weather, time, wandering traders and TNT standing (at noon), its player a spectator
         this.worldSpawn = [0, 80, 0]; this.player.setPos(0.5, 80, 0.5); this.spawned = true;
-        save.difficulty = 0; save.difficultyLocked = true; this.saves.persist();
-        setRule(this, 'advance_weather', false); this.dayTime = 6000;
+        save.difficulty = 2; save.difficultyLocked = true; this.saves.persist();
+        setRule(this, 'advance_weather', false); setRule(this, 'advance_time', false); setRule(this, 'spawn_wandering_traders', false); setRule(this, 'tnt_explodes', false);
+        this.dayTime = 6000;
         this.survival.setMode('spectator');
       } else { this.player.setPos(8.5, 200, 8.5); void this.findWorldSpawn(save.bonusChest === true); }
     }
@@ -1272,6 +1295,8 @@ export class Game {
     // the click that starts the world also locks the pointer, so the game has it when the world is there
     this.controls.preGrab();
     await this.openWorld(save, true);
+    // (MinecraftServer.createLevels, 26.4: a debug world starts frozen, every time it is opened)
+    if (this.isDebugLevel(OVERWORLD, save)) this.tickRate.frozen = true;
     this.mode = 'play'; save.lastPlayed = Date.now(); this.saves.persist();
     this.wantLock = true;
   }
@@ -1392,6 +1417,8 @@ export class Game {
       else y = s[1];
       s = [x, y, z];
     }
+    // (26.4: in a world of spectator mode the spawn itself, as it is)
+    if ((this.save_?.defaultMode ?? this.save_?.mode) === 'spectator') return s;
     if ((this.save_?.defaultMode ?? this.save_?.mode) === 'adventure' || !this.world) return this.world ? this.fixupSpawnHeight(s[0], s[1], s[2]) : s;
     // (no further out than the world border, and at least one block)
     let radius = Math.max(0, this.rules.respawnRadius);
@@ -1461,7 +1488,24 @@ export class Game {
     if (!this.ui.screen) this.ui.open(new PauseScreen(this, null, !suppressMenu));
     this.survival.stopDestroy();
   }
-  toggleDebugOverlay() { this.showDebug = !this.showDebug; }
+  toggleDebugOverlay() { this.debugOverlay.list.toggleOverlay(); }
+  /** MinecraftServer.logFullTickTime: from the start of one tick to the next, and the tick itself (the TPS chart) */
+  private lastTickStart = 0;
+  private logTickTime(t0: number, ms: number) { const full = this.lastTickStart ? t0 - this.lastTickStart : ms; this.lastTickStart = t0; this.debugOverlay.logTick(full, ms); }
+  /** Minecraft.crosshairPickEntity: the entity under the crosshair (the port's own object), or null */
+  crosshairTarget(): object | null {
+    return (this.mobHit ?? this.crystalHit ?? this.cartHit ?? this.boatHit ?? this.knotHit ?? this.ballHit ?? this.bulletHit ?? this.frameHit ?? this.paintingHit ?? this.interactionHit ?? this.cushionHit) as object | null;
+  }
+  /** the states the heightmaps that go by tags count (Heightmap.Types MOTION_BLOCKING and MOTION_BLOCKING_NO_LEAVES) */
+  heightmapSets(): { motion: Uint8Array; noLeaves: Uint8Array } {
+    return (this.heightmapTags ??= { motion: this.motion, noLeaves: this.blocks.stateSet(this.worldgen.blockTags['minecraft:blocks_motion_in_heightmap_no_leaves'] ?? []) });
+  }
+  private heightmapTags: { motion: Uint8Array; noLeaves: Uint8Array } | null = null;
+  /** GameRenderer.getAppliedPostEffects: the player's own (/posteffect), then the sight of what a spectator sees through */
+  appliedPostEffects(): string[] {
+    const pe = this.survival?.postEffects ?? [], se = this.spectatedEffect && this.spectatedEffectOn ? this.spectatedEffect : null;
+    return se ? [...pe, se] : pe;
+  }
   /**
    * CompassItem.inventoryTick with LodestoneTracker.tick: a compass that follows a lodestone in this dimension loses its
    * target once the lodestone is not there (out of the world, or the block gone where the port can see it)
@@ -1768,44 +1812,36 @@ export class Game {
     // the dimension's lava (the Nether's is fast)
     sim.convertsToSource = (kind) => (kind === 1 ? this.rules.waterSourceConversion : kind === 2 ? this.rules.lavaSourceConversion : false);
     sim.spreadVines = () => this.rules.spreadVines; sim.snowHeight = () => this.rules.maxSnowAccumulationHeight;
-    sim.fastLava = !!this.dimAttr('gameplay/fast_lava'); shapes.lavaDelay = sim.fluidDelay(2); sim.waterEvaporates = !!this.dimAttr('gameplay/water_evaporates');
+    sim.fastLava = this.player.fastLava = !!this.dimAttr('gameplay/fast_lava'); shapes.lavaDelay = sim.fluidDelay(2); sim.waterEvaporates = !!this.dimAttr('gameplay/water_evaporates');
     sim.fire.emptyPortal = (x, y, z, axis) => (this.dim === OVERWORLD || this.dim === NETHER ? shapes.portals.findEmpty(sim, world.minY, x, y, z, axis) : null);
-    const b = this.blocks, sb = b.stateBlock, brown = b.block('brown_mushroom'), red = b.block('red_mushroom');
     // points of interest: indexed when a chunk goes live or is loaded live, forgotten when it unloads, kept up as blocks change
     const pois = (this.pois = new Pois(this.blocks, this.info, this.info.count));
     world.onLive = (c) => {
       if (c.blocks) pois.scanChunk(c.cx, c.cz, c.blocks, -64);
-      // small mushrooms wait for light: the game removes them at this point where the raw brightness is 13 or more
-      const now: number[] = [], later: number[] = [];
-      for (let i = 0; i < c.post.length; i += 3) { const k = sb[world.getState(c.post[i], c.post[i + 1], c.post[i + 2])]; (k === brown || k === red ? later : now).push(c.post[i], c.post[i + 1], c.post[i + 2]); }
-      sim.postProcess(now);
+      // LevelChunk.postProcessGeneration (small mushrooms no longer wait for light since 26.4)
+      sim.postProcess(c.post);
       if (c.gticks.length) sim.unpackTicks(Int32Array.from(c.gticks));
-      c.lightMarks = later.length ? later : null;
       // what structures placed: chests with their loot tables, the villagers and animals of a village
       if (c.gen) {
         this.survival.blockEntities.fromStructure(c.gen.bes);
         this.structureEntities(c.gen.ents);
       }
-      // ChunkStatus.SPAWN: the animals a new chunk starts with
-      this.mobs?.spawnForChunk(c.cx, c.cz, seed);
-    };
-    world.onLight = (c) => {
-      const marks = c.lightMarks!; c.lightMarks = null;
-      for (let i = 0; i < marks.length; i += 3) {
-        const x = marks[i], y = marks[i + 1], z = marks[i + 2], s = world.getState(x, y, z);
-        if (sb[s] !== brown && sb[s] !== red) continue;
-        const ns = shapes.fromNeighbours(s, x, y, z, sim, sim, sim.random);
-        if (ns !== s) sim.setBlock(x, y, z, ns, 276);
-      }
+      // ChunkStatus.SPAWN: the animals a new chunk starts with (DebugLevelSource, 26.4: in a debug world, its grid of entities)
+      if (this.isDebugLevel()) { if (this.dim === OVERWORLD) debugWorldEntities(this, c.cx, c.cz); }
+      else this.mobs?.spawnForChunk(c.cx, c.cz, seed);
     };
     // random ticks: which states take them, and what the simulation may ask about light, weather and climate
     const flags = this.info.flags, rt = new Uint8Array(this.info.count);
     for (let i = 0; i < rt.length; i++) rt[i] = flags[i] & F.RANDOM_TICK ? 1 : 0;
     world.rtFlag = rt;
-    const zoom = new BiomeZoom(obfuscateSeed(seed)), sea = this.worldgen.settings?.sea_level ?? 63;
+    const zoom = new BiomeZoom(obfuscateSeed(seed), true), sea = this.worldgen.settings?.sea_level ?? 63;
     const climates = world.biomeNames.map((n) => { const bi = this.worldgen.biomes[n] ?? {}; return { temperature: bi.temperature ?? 0.5, frozen: bi.temperature_modifier === 'frozen', rain: bi.has_precipitation !== false }; });
-    const biomeAt = (x: number, y: number, z: number) => { zoom.locate(x, y, z); return climates[world.biomeQuart(zoom.qx, zoom.qy, zoom.qz)] ?? climates[0]; };
-    this.biomeNameAt = (x, y, z) => { zoom.locate(x, y, z); return world.biomeNames[world.biomeQuart(zoom.qx, zoom.qy, zoom.qz)] ?? ''; };
+    // ChunkAccess.getBiome: a biome per block, the height clamped to the world first
+    const clampY = (y: number) => Math.min(Math.max(y, world.minY), world.buildTop - 1);
+    const biomeAt = (x: number, y: number, z: number) => { zoom.locate(x, clampY(y), z); return climates[world.biomeQuart(zoom.qx, zoom.qy, zoom.qz)] ?? climates[0]; };
+    // (a block whose biome /fillbiome set keeps it: see Chunk.blockBiomes)
+    this.biomeIndexAt = (x, y, z) => { const own = world.blockBiome(x, y, z); if (own >= 0) return own; zoom.locate(x, clampY(y), z); return world.biomeQuart(zoom.qx, zoom.qy, zoom.qz); };
+    this.biomeNameAt = (x, y, z) => world.biomeNames[this.biomeIndexAt(x, y, z)] ?? '';
     this.precipitationAt = (x, y, z) => { const c = biomeAt(x, y, z); return !c.rain ? P_NONE : coldEnoughToSnow(c, x, y, z, sea) ? P_SNOW : P_RAIN; };
     this.randomTicks = new RandomTicks(sim, {
       packedLight: (x, y, z) => { const l = world.getLight(x, y, z); return l < 0 ? 0xf0 : l; },
@@ -1914,7 +1950,8 @@ export class Game {
     sim.fire.raining = () => this.weather.isRaining(); sim.fire.rainingAt = (x, y, z) => this.weather.rainingAt(x, y, z);
     // (FireBlock.tick: the odds of catching rise with the difficulty)
     sim.fire.difficulty = () => this.difficulty;
-    sim.fire.burnout = (x, y, z) => this.worldgen.biomes[world.biomeNames[world.biomeQuart(x >> 2, y >> 2, z >> 2)]]?.attributes?.['minecraft:gameplay/increased_fire_burnout'] === true;
+    // (26.4: the attribute from the block's own biome)
+    sim.fire.burnout = (x, y, z) => this.worldgen.biomes[this.biomeNameAt(x, y, z)]?.attributes?.['minecraft:gameplay/increased_fire_burnout'] === true;
     // LevelReader.getEffectiveSkyBrightness and the angle of the sun, for daylight detectors
     sim.daylightInput = (x, y, z) => { const l = world.getLight(x, y, z); return [Math.max((l < 0 ? 15 : l >> 4) - this.skyDarken(), 0), this.env.get('visual/sun_angle', 1) as number]; };
     // FrostedIceBlock.tick: what light melts frost walker's ice (in the End the block light alone)
@@ -1944,7 +1981,9 @@ export class Game {
     };
     sim.onEvent = (type, x, y, z, data) => {
       if (!this.ready) return;
-      if (type === 2001) { this.playBlockSound(data, 2, x, y, z); this.effects.destroyBlock(x, y, z, data); }
+      // (level event 2001: nothing for air; 2014, 26.4: the fragments alone, for what a silent mob broke)
+      if (type === 2001) { if (!(this.info.flags[data] & F.AIR)) { this.playBlockSound(data, 2, x, y, z); this.effects.destroyBlock(x, y, z, data); } }
+      else if (type === 2014) { if (!(this.info.flags[data] & F.AIR)) this.effects.destroyBlock(x, y, z, data); }
       else if (type === 1501) this.sounds.play('block.lava.extinguish', 0.5, 2.6 + (Math.random() - Math.random()) * 0.8, [x + 0.5, y + 0.5, z + 0.5]);
       else if (type === 1502) this.sounds.play('block.redstone_torch.burnout', 0.5, 2.6 + (Math.random() - Math.random()) * 0.8, [x + 0.5, y + 0.5, z + 0.5]);
       // level events 1046 and 1047: a drop of lava or water from pointed dripstone fell into a cauldron; 1504: a drop under the tip
@@ -2006,7 +2045,7 @@ export class Game {
     }
   }
   /** sound of a block's sound type: which = 2 break, 4 place; played like level event 2001 at (volume + 1) / 2 and pitch * 0.8 */
-  private playBlockSound(state: number, which: number, x: number, y: number, z: number) {
+  playBlockSound(state: number, which: number, x: number, y: number, z: number) {
     const t = this.info.soundTypes[this.info.blockData.get(this.blocks.name(state))?.sound ?? 0];
     // DecoratedPotBlock.getSoundType: a cracked pot shatters
     const cracked = which === 2 && this.blocks.get(state, 'cracked') === 'true' && this.blocks.name(state) === 'decorated_pot';
@@ -2014,8 +2053,7 @@ export class Game {
   }
   /** level event 2001: the break sound and the fragments of a block */
   playBreak(state: number, x: number, y: number, z: number) {
-    // BaseFireBlock.playerWillDestroy (level event 1009): fire that is put out hisses and leaves no fragments
-    if (this.info.isA(this.blocks.name(state), 'BaseFireBlock')) { this.sounds.play('block.fire.extinguish', 0.5, 2.6 + (Math.random() - Math.random()) * 0.8, [x + 0.5, y + 0.5, z + 0.5]); return; }
+    // (26.4: fire too, with its sound set's break sound, the hiss, and no fragments: it has no terrain particles)
     this.playBlockSound(state, 2, x, y, z); this.effects.destroyBlock(x, y, z, state);
   }
   /** BlockState.getMenuProvider: whether using the block opens a menu (a chest under a solid block stays shut) */
@@ -2172,7 +2210,10 @@ export class Game {
       set(true);
       // ChestBlock, BarrelBlock and EnderChestBlock.useWithoutItem: the piglins that see it take offence
       this.mobs.angerPiglins(true);
-      screen = new ChestScreen(this, new ChestMenu(sv.host, lists, () => set(false)), title);
+      // ChestBlockEntity.createMenu (26.4): a single chest on a jukebox opens as its playlist (JukeboxMenu, JukeboxScreen)
+      const juke = is('ChestBlock') && halves.length === 1 ? bes.ensureRaw(x, y - 1, z) : null;
+      if (juke && juke.type === 'jukebox') screen = new JukeboxScreen(this, new ChestMenu(sv.host, lists, () => set(false)), title, () => bes.findNextPlaylistPos(be!.items!, juke.playlistPos ?? -1));
+      else screen = new ChestScreen(this, new ChestMenu(sv.host, lists, () => set(false)), title);
     } else if (is('AbstractFurnaceBlock')) {
       const be = bes.ensure(x, y, z); if (!be) return;
       let last = be.items![0]?.id ?? null;
@@ -2549,7 +2590,11 @@ export class Game {
     // Minecraft.handleKeybinds: the advancements screen
     while (k.advancements.consumeClick()) this.ui.open(new AdvancementsScreen(this, null));
     // (Minecraft.handleKeybinds: the social interactions of a server; in a world of the port's own there are none)
-    while (k.socialInteractions.consumeClick()) { if (this.remote) this.ui.open(new SocialInteractionsScreen(this, null)); else this.overlayMessage(this.uiAssets.tr('multiplayer.socialInteractions.not_available')); }
+    // Gui.handleKeybinds: the Other Players screen, only on a server (its first-server toast goes away)
+    while (k.otherPlayers.consumeClick()) {
+      if (this.remote) { this.otherPlayersToast?.hide(); this.otherPlayersToast = null; this.ui.open(new SocialInteractionsScreen(this, null)); }
+      else { const t = this.uiAssets.tr('multiplayer.other_players.not_available'); this.overlayMessage(t); this.narrator.saySystemNow(t); }
+    }
     while (k.chat.consumeClick()) this.openChat('');
     if (!this.ui.screen && k.command.consumeClick()) this.openChat('/');
     while (k.toggleSpectatorShaderEffects.consumeClick()) this.spectatedEffectOn = !this.spectatedEffectOn;
@@ -2966,7 +3011,9 @@ export class Game {
     const te = this.targetEntityAt();
     if (te && !this.border.within(te[0], te[1])) return true;
     if (!te && h && !this.border.within(h.x, h.z)) return true;
-    if (this.mobHit) {
+    // Player.interactOn (26.4): an entity is not used while what is in the hand cools down (the item's own use is next)
+    if (held && sv.isOnCooldown(held.id) && (this.mobHit || this.frameHit || this.cushionHit || this.interactionHit || this.knotHit || this.cartHit || this.boatHit)) { /* PASS */ }
+    else if (this.mobHit) {
       // an entity under the crosshair is used first (shears, buckets, food); ServerGamePacketListenerImpl.performInteraction:
       // PLAYER_INTERACTED_WITH_ENTITY with the item as it was
       const target = this.mobHit;
@@ -2996,7 +3043,7 @@ export class Game {
       // (withoutItem: the block was used without the item, BlockBehaviour.useWithoutItem: no ITEM_USED_ON_BLOCK then)
       let result = 0, withoutItem = false;
       // TntBlock.useItemOn: flint and steel or a fire charge lights the fuse
-      if (!sneaking && held && (held.id === 'flint_and_steel' || held.id === 'fire_charge') && this.blocks.name(h.state) === 'tnt') result = this.igniteTnt(h, held.id);
+      if (!sneaking && held && (held.id === 'flint_and_steel' || held.id === 'fire_charge') && this.blocks.name(h.state) === 'tnt') result = this.igniteTnt(h, held);
       if (result === 0 && !sneaking && this.info.isA(this.blocks.name(h.state), 'JukeboxBlock')) { const had = this.blocks.get(h.state, 'has_record') === 'true'; result = this.useJukebox(h.x, h.y, h.z, h.state, hand); withoutItem = had; }
       if (result === 0 && !sneaking && this.blocks.name(h.state) === 'composter') result = this.composter.use(h.x, h.y, h.z, h.state, hand);
       // BeehiveBlock.useItemOn: shears or a bottle on a hive full of honey
@@ -3073,14 +3120,16 @@ export class Game {
     return false;
   }
   /** TntBlock.useItemOn with flint and steel or a fire charge: 1 when the fuse burns */
-  private igniteTnt(h: Hit, item: string): number {
-    const sv = this.survival;
+  private igniteTnt(h: Hit, held: ItemStack): number {
+    const sv = this.survival, item = held.id;
     if (!this.rules.tntExplodes) { this.overlayMessage(this.uiAssets.tr('block.minecraft.tnt.disabled')); return 0; }
-    // an adventure player lights nothing
-    if (sv.mode === 'adventure' || !this.projectiles.prime(h.x, h.y, h.z, 'player')) return 1;
+    // TntBlock.prime: an adventure player lights only what the item's can_break names
+    if ((sv.mode === 'adventure' && !adventureAllows(this, held, 'can_break', h.x, h.y, h.z)) || !this.projectiles.prime(h.x, h.y, h.z, 'player')) return 1;
     this.sim.setBlock(h.x, h.y, h.z, 0, 11);
-    sv.stats.award('used', item);
+    // (26.4: with the sound of what lit it)
+    this.itemUse.igniteSound(item === 'flint_and_steel', h.x, h.y, h.z);
     if (item === 'flint_and_steel') sv.damageHeld(1); else sv.consumeHeld();
+    sv.stats.award('used', item);
     return 1;
   }
 
@@ -3112,7 +3161,8 @@ export class Game {
   }
   // ---------------- loop
   /** the biome the camera is in (getNoiseBiomeAtPosition), for the attributes that are not blended between biomes */
-  cameraBiome(): number { const p = this.player; return this.world.biomeQuart(Math.floor(p.x) >> 2, Math.floor(p.y + p.eyeHeight) >> 2, Math.floor(p.z) >> 2); }
+  /** the biome of the block the camera is in (26.4: EnvironmentAttributeSystem.BiomeLayer.biomeAt, the block's own biome) */
+  cameraBiome(): number { const p = this.player; return this.biomeIndexAt(Math.floor(p.x), Math.floor(p.y + p.eyeHeight), Math.floor(p.z)); }
   /** Minecraft.getSituationalMusic in a level: the background music of where the camera is (BackgroundMusic.select) */
   private situationalMusic(): Music | null {
     // Musics.END_BOSS while the dragon's bar is up
@@ -3158,8 +3208,6 @@ export class Game {
     this.weather.tick();
     // ChestBlock.tick: the openers of an open chest are counted again
     this.chestOpeners.tick();
-    // (ServerLevel.tick and ServerChunkCache.tickChunks: a debug world's blocks never tick)
-    if (this.isDebugLevel()) { this.sim.tick(undefined, true); return; }
     this.sim.tick(() => {
       this.weather.tickThunder();
       if (this.randomTickSpeed <= 0) return;
@@ -3186,14 +3234,22 @@ export class Game {
       this.sim.tickBlockEntities();
       this.gameTests.tick();
     }
-    const ms = performance.now() - t0; this.tickRate.record(ms); if (sprint) this.tickRate.sprintSpent(ms);
+    const ms = performance.now() - t0; this.tickRate.record(ms); this.logTickTime(t0, ms); if (sprint) this.tickRate.sprintSpent(ms);
   }
   /**
    * A client's tick in a server's world (Minecraft.tick with a ClientLevel): what is pointed at, the key bindings, the
    * player's own movement, the time between the server's updates and what the client draws; the server runs the world
    */
+  /** Gui.addSocialInteractionsToast: how to open the Other Players screen, once, on the first server joined */
+  private otherPlayersToast: TutorialToast | null = null;
   private remoteTick() {
     const p = this.player, r = this.remote!, sv = this.survival;
+    // (Minecraft.tick: the first time on a server, with the options saying so from then on)
+    if (!this.options.joinedFirstServer) {
+      const t = new TutorialToast(this.ui.g, 'social_interactions', this.uiAssets.tr('tutorial.other_players.title'), this.uiAssets.tr('tutorial.other_players.description', this.tutorial.key('otherPlayers')), true, Math.trunc(8000 * this.options.notificationDisplayTime));
+      this.otherPlayersToast = t; this.toasts.add(t);
+      this.options.joinedFirstServer = true; this.options.save();
+    }
     // ClientLevel.tick: the server's tick rate state goes on (a frozen world steps when told to)
     this.tickRate.tick();
     if (this.rightClickDelay > 0) this.rightClickDelay--;
@@ -3229,7 +3285,7 @@ export class Game {
     if (this.dayRate) { this.dayPartial = Math.fround(this.dayPartial + this.dayRate); const f = Math.floor(this.dayPartial); this.dayPartial = Math.fround(this.dayPartial - f); this.dayTime += f; }
     if (this.overlayTime > 0) this.overlayTime--;
     if (this.titleTime > 0 && --this.titleTime <= 0) { this.title = null; this.subtitle = null; }
-    this.hud.tickVignette();
+    this.hud.tickPlayerHealth(); this.hud.tickVignette();
     // (a spectator seeing through another entity: Minecraft.cameraEntity; the server ends it, or its going does)
     if (this.spectated && (this.spectated.ref as { removed?: boolean }).removed) this.setCamera(null);
     this.camEyeO = this.camEye; if (this.spectated) this.camEye += (this.spectated.eyeHeight - this.camEye) * 0.5;
@@ -3247,7 +3303,7 @@ export class Game {
     this.hand.tick(this.hotbar[this.slot], p.pitch, p.yaw, this.hotbar[40]);
     this.avatar.tick(this);
     if (this.highlightTimer > 0) this.highlightTimer--;
-    this.env.tick(this.dayTime, p.x, p.y + p.eyeHeight, p.z, this.world.biomeQuart, this.rand, { rain: this.weather.rain(1), thunder: this.weather.thunder(1), flash: false });
+    this.env.tick(this.dayTime, p.x, p.y + p.eyeHeight, p.z, this.biomeOfQuart, this.rand, { rain: this.weather.rain(1), thunder: this.weather.thunder(1), flash: false });
     this.renderer.tick();
     r.tick();
   }
@@ -3457,7 +3513,7 @@ export class Game {
     this.sleep.tick();
     if (this.overlayTime > 0) this.overlayTime--;
     if (this.titleTime > 0 && --this.titleTime <= 0) { this.title = null; this.subtitle = null; }
-    this.hud.tickVignette(); this.hud.tickAutosaveIndicator();
+    this.hud.tickPlayerHealth(); this.hud.tickVignette(); this.hud.tickAutosaveIndicator();
     // GameRenderer.tick: a boss bar that darkens the screen brings the darkness on over a second, it lifts over four
     this.darkenO = this.darken;
     if (this.bossBars().some((b) => b.darken)) this.darken = Math.min(this.darken + 0.05, 1); else if (this.darken > 0) this.darken = Math.max(this.darken - 0.0125, 0);
@@ -3483,11 +3539,15 @@ export class Game {
       const before = p.box();
       if (p.vehicle) { const was = !!p.keys?.jump; p.keys = inp; this.mounts.rideInput(was); this.boats.input(inp); } else this.player.tick(inp);
       if (!this.survival.spectator) this.touchBlocks();
+      // Entity.applyEffectsFromBlocks (26.4): the fall of the tick, after what the blocks did, and a landing
+      if (!p.vehicle) this.player.applyFall(inp.shift);
       this.survival.tickSpin(before);
       // Block.stepOn: redstone ore lights up under feet that do not sneak (Entity.getOnPosLegacy, a fifth of a block down)
       if (p.onGround && !p.crouching && !this.survival.spectator) this.sim.redstone.touchOre(Math.floor(p.x), Math.floor(p.y - 0.2), Math.floor(p.z));
       // SculkSensorBlock and SculkShriekerBlock.stepOn (sneaking or not)
       if (p.onGround && !this.survival.spectator) this.sculk.stepOn(Math.floor(p.x), Math.floor(p.y - 0.2), Math.floor(p.z), this.mobs.player, p.x, p.y, p.z);
+      // BrittleIceBlock.stepOn (26.4): a player cracks brittle ice, sneaking or not (no spawn protection in a world of one's own)
+      if (p.onGround && !this.survival.spectator && runs) this.sim.brittleStep(Math.floor(p.x), Math.floor(p.y - 0.2), Math.floor(p.z));
     }
     this.survival.tick(runs);
     // ServerPlayer.tick: the triggers that watch the player, then what changed goes to the advancements screen and the toasts
@@ -3503,7 +3563,7 @@ export class Game {
     this.hand.tick(this.hotbar[this.slot], p.pitch, p.yaw, this.hotbar[40]);
     this.avatar.tick(this);
     if (this.highlightTimer > 0) this.highlightTimer--;
-    this.env.tick(this.dayTime, p.x, p.y + p.eyeHeight, p.z, this.world.biomeQuart, this.rand, { rain: this.weather.rain(1), thunder: this.weather.thunder(1), flash: this.weather.skyFlash > 0 && !this.options.hideLightningFlash });
+    this.env.tick(this.dayTime, p.x, p.y + p.eyeHeight, p.z, this.biomeOfQuart, this.rand, { rain: this.weather.rain(1), thunder: this.weather.thunder(1), flash: this.weather.skyFlash > 0 && !this.options.hideLightningFlash });
     // ClientLevel.tick: the End's flashes by the End's clock (DimensionType.hasEndFlashes: the End's sky); a flash that starts
     // sounds thirty ticks later from where it is (DirectionalSoundInstance: ten blocks off the camera, not fading with distance),
     // but not over the credits
@@ -3514,7 +3574,7 @@ export class Game {
       this.sounds.play('weather.end_flash', 1, 1, [p.x + d[0] * 10, ey + d[1] * 10, p.z + d[2] * 10], 'weather', true);
     }
     this.renderer.tick();
-    const ms = performance.now() - t0; this.tickRate.record(ms); if (sprint) this.tickRate.sprintSpent(ms);
+    const ms = performance.now() - t0; this.tickRate.record(ms); this.logTickTime(t0, ms); if (sprint) this.tickRate.sprintSpent(ms);
   }
   /**
    * Entity.belowNameDisplay: its score on the objective shown below names (the number in its own format, else the
@@ -3545,7 +3605,9 @@ export class Game {
       if (dx * dx + dz * dz > r * r) return false;
     }
     const d = size * mul * 64 * (fixed ? 1 : this.options.entityDistanceScaling), cx = x - cam.x, cy = y - cam.y, cz = z - cam.z;
-    return cx * cx + cy * cy + cz * cz < d * d;
+    const shown = cx * cx + cy * cy + cz * cz < d * d;
+    if (shown) this.shownEntities++;
+    return shown;
   }
   /**
    * whether a mob is drawn: another player on a server is seen ten times as far (RemotePlayer), an armor stand four times as
@@ -3578,6 +3640,7 @@ export class Game {
   }
   private frame(now: number) {
     requestAnimationFrame((t) => this.frame(t));
+    this.debugOverlay.rafTick(now);
     // FramerateLimiter.limitDisplayFPS (below the unlimited 260): a frame waits for its turn, the turns kept evenly apart
     const limit = this.frameLimit(now);
     if (limit < 260) {
@@ -3585,9 +3648,12 @@ export class Game {
       if (now - this.lastDraw < interval - 4) return;
       this.lastDraw = Math.max(this.lastDraw + interval, now - interval);
     } else this.lastDraw = now;
+    // (Minecraft.runTick: the length of every frame for the chart; the frames counted over each whole second)
+    if (this.last) this.debugOverlay.logFrame(now - this.last);
     const dt = Math.min(0.25, (now - this.last) / 1000); this.last = now;
     this.frameTicks = dt * 20;
-    this.frames++; if (now - this.fpsT > 500) { this.fps = Math.round((this.frames * 1000) / (now - this.fpsT)); this.frames = 0; this.fpsT = now; }
+    this.frames++; while (now >= this.fpsT + 1000) { this.fps = this.frames; this.fpsT += 1000; this.frames = 0; }
+    this.renderedEntities = this.shownEntities; this.shownEntities = 0;
     // Panorama: a tenth of a degree a tick, times the panorama speed option
     if (this.mode === 'title') { this.spin = (this.spin + dt * 20 * this.options.panoramaSpeed * 0.1) % 360; }
     const noWorld = !this.save_ || !this.world || this.world.disposed || !this.env;
@@ -3633,7 +3699,7 @@ export class Game {
       const screenMusic = (this.ui.screen as { music?: Music } | null)?.music;
       this.sounds.tickMusic(screenMusic ?? (this.mode === 'title' ? MENU_MUSIC : this.situationalMusic()), screenMusic || this.mode === 'title' ? 1 : this.env.point('audio/music_volume', this.cameraBiome()), this.ui.screen instanceof LoadingScreen);
       if (this.ready && !paused && !this.freeze && !(this.freezeAt > 0 && this.gameTime >= this.freezeAt)) this.tick();
-      else if (this.mode === 'title') { this.orbit += 0.05; this.env.tick(6000, p.x, p.y + 30, p.z, w.biomeQuart, this.rand); this.renderer.tick(); }
+      else if (this.mode === 'title') { this.orbit += 0.05; this.env.tick(6000, p.x, p.y + 30, p.z, this.biomeOfQuart, this.rand); this.renderer.tick(); }
       // the textures keep moving while a world loads (the portal behind the loading screen)
       else if (!this.ready) this.renderer.tick();
     }
@@ -3657,7 +3723,7 @@ export class Game {
     if (this.mode === 'title') {
       // slow panorama above the spawn area
       const gy = Math.max(w.topY(Math.floor(p.x), Math.floor(p.z)), 62) + 14;
-      frame = { x: p.x, y: gy, z: p.z, yaw: this.orbit + (this.acc / 0.05) * 0.05, pitch: 22, fov: 70, partial: 1, eyeFluid: 0, waterVision: 0, outline: null, underHorizon: false, roll: null };
+      frame = { x: p.x, y: gy, z: p.z, yaw: this.orbit + (this.acc / 0.05) * 0.05, pitch: 22, fov: 70, partial: 1, eyeFluid: 0, waterVision: 0, outline: null, roll: null };
     } else {
       const asleep = this.sleep.sleeping, o = this.options, sv = this.survival, third = o.cameraType !== 0;
       // Camera.setup for a sleeper: the eyes of the lying pose (0.2) and 0.3 more, looking along the bed
@@ -3669,13 +3735,19 @@ export class Game {
       // a detached camera (F5) looks at the player from four blocks away, from behind or (mirrored) from the front
       // (the turn a boat gave the player this tick is spread over the frames: Entity.getViewYRot between yRotO and yRot)
       let cx = ex, cy = ey, cz = ez, yaw = spv ? spv.yaw : asleep && !third ? this.sleep.viewYaw() : p.yaw - p.turnO * (1 - a), pitch = spv ? spv.pitch : asleep && !third ? 0 : p.pitch;
+      // Camera.calculateFov before the camera moves: the FOV modifier, then modifyFovBasedOnDeathOrFluid with the fog type the
+      // camera had (Camera.getFogType, of the frame before): dying the view closes in a little (26.4: as much as the FOV effects
+      // option lets it), in water or lava it narrows
+      const fm = p.fovModO + (p.fovMod - p.fovModO) * a, deathZoom = sv.dead ? Math.fround(Math.fround(Math.fround(1 - Math.fround(500 / Math.fround(Math.min(sv.deathTime + a, 20) + 500))) * 2) + 1) : 1;
+      const deathDiv = 1 + o.fovEffectScale * (deathZoom - 1), fluidFov = this.camFogType === 1 || this.camFogType === 2 ? 1 + (0.85714287 - 1) * o.fovEffectScale : 1;
+      const fov = (o.fov * fm) / deathDiv * fluidFov;
       if (third) {
         if (o.cameraType === 2) { yaw += 180; pitch = -pitch; }
         // (Camera.setup: as far as the player's camera_distance attribute or the mount's, whichever is further (a happy ghast's
         // eight), each by its scale)
         const own = sp ? (spm ? Math.fround(spm.scale * Math.fround(spm.attrValue('camera_distance'))) : 4) : Math.fround(p.scale * Math.fround(this.survival.attribute('camera_distance', 4))), v = sp ? spm?.vehicle : p.vehicle;
         const camDist = v instanceof Mob ? Math.max(own, Math.fround(v.scale * Math.fround(v.attrValue('camera_distance')))) : own;
-        const yr = (yaw * Math.PI) / 180, pr = (pitch * Math.PI) / 180, f = [-Math.sin(yr) * Math.cos(pr), -Math.sin(pr), Math.cos(yr) * Math.cos(pr)], dist = this.maxZoom(ex, ey, ez, f, camDist);
+        const yr = (yaw * Math.PI) / 180, pr = (pitch * Math.PI) / 180, f = [-Math.sin(yr) * Math.cos(pr), -Math.sin(pr), Math.cos(yr) * Math.cos(pr)], dist = this.maxZoom(ex, ey, ez, f, camDist, Math.max(fov, o.fov));
         cx -= f[0] * dist; cy -= f[1] * dist; cz -= f[2] * dist;
       }
       const es = w.getState(Math.floor(cx), Math.floor(cy), Math.floor(cz)), fl = this.info.fluid[es];
@@ -3698,9 +3770,8 @@ export class Game {
         // (Options.damageTiltStrength scales the tilt)
         if (sv.hurtTime > 0 && sv.hurtDuration > 0) { let h = (sv.hurtTime - a) / sv.hurtDuration; if (h >= 0) { h = Math.sin(h * h * h * h * Math.PI); roll = mul(rotY(-sv.hurtDir * D), mul(rotZ(-h * 14 * o.damageTiltStrength * D), mul(rotY(sv.hurtDir * D), roll ?? id()))); } }
       }
-      const fm = p.fovModO + (p.fovMod - p.fovModO) * a;
-      // Camera.modifyFovBasedOnDeathOrFluid: the view narrows inside water and lava (as much as the FOV effects option lets it)
-      const fluidFov = eyeFluid === 1 || eyeFluid === 2 ? 1 + (0.85714287 - 1) * o.fovEffectScale : 1;
+      // (Camera.calculateFogType, after the camera moved: what the next frame's FOV goes by)
+      this.camFogType = eyeFluid;
       // the crosshair target is picked again for every frame (GameRenderer.pick with the partial tick); those who may not
       // build see no outline, and F1 hides it with the rest of the interface
       let outline: number[][] | null = null;
@@ -3728,7 +3799,7 @@ export class Game {
       // the fog of blindness and darkness (MobEffectFogEnvironment), the pulse of darkness in the light map
       // (Options.darknessEffectScale takes the darkness effect's dimming and pulse down)
       const efx = this.survival.effects, blind = efx.list.get('blindness'), darkness = efx.has('darkness') ? efx.blendFactor('darkness', a) : undefined, dScale = o.darknessEffectScale;
-      frame = { x: cx, y: cy, z: cz, yaw, pitch, fov: this.options.fov * fm * fluidFov, partial: a, eyeFluid, spectator: this.survival.spectator, waterVision: p.waterVision(), outline, underHorizon: cy - (this.flatWorld ? w.minY : 63) < 0 && eyeFluid === 0, roll: worldRoll, minY: w.minY, flat: this.flatWorld, nightVision, darken: this.darkenO + (this.darken - this.darkenO) * a,
+      frame = { x: cx, y: cy, z: cz, yaw, pitch, fov, partial: a, eyeFluid, spectator: this.survival.spectator, waterVision: p.waterVision(), outline, roll: worldRoll, minY: w.minY, playerEyeY: p.eyeY(a), flat: this.flatWorld, nightVision, darken: this.darkenO + (this.darken - this.darkenO) * a,
         blind: blind ? blind.dur : null, darkness, darknessDim: darkness ? darkness * dScale : 0, darkScale: darkness ? Math.max(0, Math.cos((this.gameTime - a) * Math.fround(Math.PI) * 0.025) * 0.45 * darkness * dScale) * dScale : 0 };
       // (what the locator bar measures its angles from)
       this.camView = { x: cx, y: cy, z: cz, yaw: frame.yaw, pitch: frame.pitch, fov: frame.fov, aspect: (this.canvas?.width || 16) / (this.canvas?.height || 9) };
@@ -3740,7 +3811,7 @@ export class Game {
       if (arms || (!o.hideGui && this.hand.activating)) {
         this.hand.spinning = p.spinTicks > 0; this.hand.sleeves = [o.modelParts.right_sleeve !== false, o.modelParts.left_sleeve !== false]; this.hand.mainRight = o.mainHand !== 'left';
         this.hand.build(a, viewRot(p.yaw, p.pitch), roll, p.pitch, p.yaw, w.getLight(Math.floor(ex), Math.floor(ey), Math.floor(ez)), sv.usingItem ? { left: sv.useRemaining, total: sv.useTotal, hand: sv.useHand, kind: sv.useKind, id: sv.usedItemId ?? '', charge: sv.chargeDuration(sv.inv.items[sv.useHand === 1 ? 40 : sv.inv.selected]), feedback: this.spears.ticksSinceFeedback(a) } : null, arms);
-        frame.handItems = this.hand.items; frame.handSkin = this.hand.skin; frame.handEntity = this.hand.entity.list; frame.handFov = 70 * fluidFov;
+        frame.handItems = this.hand.items; frame.handSkin = this.hand.skin; frame.handEntity = this.hand.entity.list; frame.handFov = (70 / deathDiv) * fluidFov;
       }
     }
     frame.time = this.gameTime;
@@ -4094,7 +4165,7 @@ export class Game {
     {
       // Hud.extractCrosshair: first person only; a spectator sees it over what can be opened or entered
       const sv = this.survival, scr = this.ui.screen;
-      this.hud.showCrosshair(this.mode === 'play' && this.ready && !this.options.hideGui && this.options.cameraType === 0 && (!scr || scr.keepsCrosshair)
+      this.hud.showCrosshair(this.mode === 'play' && this.ready && !this.options.hideGui && this.options.cameraType === 0 && (!scr || scr.keepsCrosshair) && !this.debugOverlay.list.isCurrentlyEnabled('3d_crosshair')
         && (!sv.spectator || !!this.mobHit || (!!this.hit && this.hasMenu(this.hit.state, this.hit.x, this.hit.y, this.hit.z))));
     }
     this.toasts.update();
@@ -4102,11 +4173,18 @@ export class Game {
     if (this.wantShot) { this.wantShot = false; this.saveScreenshot(); }
   }
   /** Camera.getMaxZoom: how far behind the eyes the detached camera can go before a block is in the way */
-  private maxZoom(x: number, y: number, z: number, forward: number[], max: number): number {
+  /**
+   * Camera.getMaxZoom: eight rays back from the corners of a little cube around the eyes; 26.4: the cube as big as the near
+   * plane's corner is far from the eye (Camera.getNearPlane at the larger of the FOV and the option's), at least 0.1, and the
+   * distance taken from each ray's start
+   */
+  private maxZoom(x: number, y: number, z: number, forward: number[], max: number, fov: number): number {
+    const ph = Math.tan(Math.fround(fov * Math.fround(Math.PI / 180)) / 2) * 0.05, pw = ph * ((this.canvas?.width || 16) / (this.canvas?.height || 9));
+    const jitter = Math.max(0.1, Math.fround(Math.sqrt(0.05 * 0.05 + ph * ph + pw * pw)));
     for (let i = 0; i < 8; i++) {
-      const ox = ((i & 1) * 2 - 1) * 0.1, oy = (((i >> 1) & 1) * 2 - 1) * 0.1, oz = (((i >> 2) & 1) * 2 - 1) * 0.1;
+      const ox = ((i & 1) * 2 - 1) * jitter, oy = (((i >> 1) & 1) * 2 - 1) * jitter, oz = (((i >> 2) & 1) * 2 - 1) * jitter;
       const h = this.clip(x + ox, y + oy, z + oz, -forward[0], -forward[1], -forward[2], max, false, true);
-      if (h) { const d = Math.hypot(h.px - x, h.py - y, h.pz - z); if (d < max) max = d; }
+      if (h) { const d2 = Math.fround((h.px - x - ox) ** 2 + (h.py - y - oy) ** 2 + (h.pz - z - oz) ** 2); if (d2 < max * max) max = Math.fround(Math.sqrt(d2)); }
     }
     return max;
   }
@@ -4200,7 +4278,7 @@ export class Game {
     if (!fa) return;
     const info = this.info, o = info.flags[s] & F.OFFSET ? info.offset(this.blocks.name(s), x, z) : [0, 0, 0];
     let kind = fa.fluid === 2 ? 'dripping_dripstone_lava' : fa.fluid === 1 ? 'dripping_dripstone_water' : '';
-    if (!kind) { const v = this.env.point('visual/default_dripstone_particle', this.world.biomeQuart(x >> 2, fa.y >> 2, z >> 2)); kind = String(v?.type ?? v ?? 'dripping_dripstone_water').replace('minecraft:', ''); }
+    if (!kind) { const v = this.env.point('visual/default_dripstone_particle', this.biomeIndexAt(x, fa.y, z)); kind = String(v?.type ?? v ?? 'dripping_dripstone_water').replace('minecraft:', ''); }
     this.effects.spawn(kind, x + 0.5 + o[0], y + 0.3125 - 0.0625, z + 0.5 + o[2]);
   }
   teleport(x: number, y: number, z: number, yaw: number, pitch: number) {

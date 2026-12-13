@@ -46,6 +46,8 @@ export interface Source {
   bossbarIds(): string[]; stopwatchIds(): string[];
   /** ShaderManager: the post effects there are */
   postEffectIds(): string[];
+  /** SoundManager.getAvailableSounds: the sound events there are */
+  availableSounds(): string[];
   /** ServerFunctionManager.getFunctionNames and getTagNames */
   functionIds(): string[]; functionTags(): string[];
   /** TimerQueue.getEventsIds */
@@ -178,8 +180,11 @@ export interface CmdNode {
   path: string;
   /** a feature flag the world must have for the node to be there (GameRuleCommand: a rule behind a flag) */
   feature?: string;
-  /** a server's tree: the node's suggestions (minecraft:ask_server: the server's), and whether it needs more rights than none */
-  suggest?: string; restricted?: boolean;
+  /**
+   * the node's own suggestions (SerializableCustomSuggestion: minecraft:ask_server, a server's tree only, are the server's;
+   * the rest the client makes, with the words of minecraft:literal), and whether it needs more rights than none
+   */
+  suggest?: string; suggestValues?: string[]; restricted?: boolean;
 }
 /** the nodes that are there only with a feature flag of the world */
 const FEATURE_NODES: Record<string, string> = { 'gamerule max_minecart_speed': 'minecraft:minecart_improvements', 'gamerule minecraft:max_minecart_speed': 'minecraft:minecart_improvements' };
@@ -220,7 +225,7 @@ export class Dispatcher {
   constructor(json: any) {
     const all: CmdNode[] = [];
     const build = (j: any, name: string, path: string): CmdNode => {
-      const n: CmdNode = { kind: j.type, name, parser: j.parser, props: j.properties, exec: !!j.executable, redirect: null, children: [], literals: new Map(), args: [], path, feature: FEATURE_NODES[path], suggest: j.suggestions, restricted: !!j.restricted };
+      const n: CmdNode = { kind: j.type, name, parser: j.parser, props: j.properties, exec: !!j.executable, redirect: null, children: [], literals: new Map(), args: [], path, feature: FEATURE_NODES[path], suggest: j.suggestions, suggestValues: j.suggestion_values, restricted: !!j.restricted };
       (n as any).redirectPath = j.redirect; all.push(n);
       for (const [k, c] of Object.entries(j.children ?? {})) {
         const ch = build(c, k, path ? path + ' ' + k : k); n.children.push(ch);
@@ -308,7 +313,7 @@ export class Dispatcher {
       const b = new SuggestionsBuilder(input, start);
       try {
         if (n.kind === 'literal') { if (n.name.toLowerCase().startsWith(b.remainingLower)) b.suggest(n.name); all.push(...b.result); }
-        else all.push(...(CUSTOM[n.path]?.(b, n, src, p.ctx) ?? (n.parser === 'minecraft:resource_location' && / storage [A-Za-z]+$/.test(n.path) ? suggestResource(src.storageIds(), b).result : undefined) ?? TYPES[n.parser ?? '']?.suggest?.(b, n, src, p.ctx) ?? []));
+        else all.push(...(CLIENT_SUGGESTIONS[n.suggest ?? '']?.(b, n, src) ?? CUSTOM[n.path]?.(b, n, src, p.ctx) ?? (n.parser === 'minecraft:resource_location' && / storage [A-Za-z]+$/.test(n.path) ? suggestResource(src.storageIds(), b).result : undefined) ?? TYPES[n.parser ?? '']?.suggest?.(b, n, src, p.ctx) ?? []));
       } catch (e) { if (!(e instanceof CSE)) throw e; }
     }
     const out: Suggestions & { ask?: boolean } = makeSuggestions(p.reader.s, all);
@@ -388,10 +393,23 @@ function coords3(r: StringReader, int: boolean, center = !int): Coords {
   r.skip(); const z = worldCoord(r, int, center);
   return { local: false, x, y, z };
 }
-/** Vec2Argument and ColumnPosArgument: x and z */
-function coords2(r: StringReader, int: boolean): [WC, WC] {
+/** LocalCoordinates.parseXZ (26.4): ^left ^forwards */
+function localCoords2(r: StringReader): { local: true; left: number; fwd: number } {
   const start = r.cursor;
-  if (!r.canRead()) throw r.err(int ? 'argument.pos.missing.int' : 'argument.pos.missing.double');
+  const one = () => {
+    if (!r.canRead()) throw r.err('argument.pos.missing.double');
+    if (r.peek() !== '^') { r.cursor = start; throw r.err('argument.pos.mixed'); }
+    r.skip(); return r.canRead() && r.peek() !== ' ' ? r.readDouble() : 0;
+  };
+  const left = one(); if (!r.canRead() || r.peek() !== ' ') { r.cursor = start; throw r.err('argument.pos2d.incomplete'); }
+  r.skip(); const fwd = one();
+  return { local: true, left, fwd };
+}
+/** Vec2Argument and ColumnPosArgument (Coordinates.parseXZ): x and z, or (26.4) local coordinates */
+function coords2(r: StringReader, int: boolean): [WC, WC] | { local: true; left: number; fwd: number } {
+  if (r.canRead() && r.peek() === '^') return localCoords2(r);
+  const start = r.cursor;
+  if (!r.canRead()) throw r.err('argument.pos2d.incomplete');
   const x = worldCoord(r, int, !int); if (!r.canRead() || r.peek() !== ' ') { r.cursor = start; throw r.err(int ? 'argument.pos2d.incomplete' : 'argument.pos2d.incomplete'); }
   r.skip(); const z = worldCoord(r, int, !int);
   return [x, z];
@@ -905,7 +923,7 @@ export const TYPES: Record<string, ArgType> = {
   },
   'minecraft:vec3': {
     // (Vec3Argument.vec3(false): the particle's spread takes whole numbers as they are)
-    parse(r, n) { return coords3(r, false, n.props?.center !== false && n.path !== 'particle name pos delta'); },
+    parse(r, n) { return coords3(r, false, n.props?.auto_center !== false && n.props?.center !== false && n.path !== 'particle name pos delta'); },
     suggest(b, _n, src) { const at = src.absolute(); return suggestCoords(b, b.remaining.startsWith('^') ? [['^', '^', '^']] : [at ?? ['~', '~', '~']], validator((r) => coords3(r, false))); },
   },
   'minecraft:vec2': { parse(r) { return coords2(r, false); } },
@@ -1014,7 +1032,19 @@ export const TYPES: Record<string, ArgType> = {
     suggest(b, n, src) { const reg = String(n.props?.registry); return suggestResource(registryIds(src, reg), b, '', undefined, reg === 'minecraft:test_instance' ? (id) => id.replace(/^minecraft:/, '') : undefined).result; },
   },
   'minecraft:particle': {
-    parse(r, _n, src) { const s = r.cursor, id = r.readId(); if (!registryIds(src, 'minecraft:particle_type').includes(id)) { r.cursor = s; throw r.err('particle.notFound', id); } const opts = r.canRead() && r.peek() === '{' ? snbtValue(r, true) : null; return { id, opts }; },
+    parse(r, _n, src) {
+      const s = r.cursor, id = r.readId(); if (!registryIds(src, 'minecraft:particle_type').includes(id)) { r.cursor = s; throw r.err('particle.notFound', id); }
+      const opts = r.canRead() && r.peek() === '{' ? snbtValue(r, true) : null;
+      // (ParticleArgument.readParticle: the options as the type's codec reads them; 26.4's current_down needs its radius, a
+      // number of zero or more, and bubble_column_up's pop chance is from 0 to 1)
+      const o = (opts ?? {}) as Record<string, unknown>, k = id.replace(/^minecraft:/, '');
+      if (k === 'current_down') {
+        if (o.radius === undefined) throw r.err('particle.invalidOptions', `No key radius in MapLike[${JSON.stringify(o).replace(/"/g, '')}]`);
+        if (typeof o.radius !== 'number' || !(o.radius >= 0)) throw r.err('particle.invalidOptions', `Value must be non-negative: ${o.radius}`);
+      }
+      if (k === 'bubble_column_up' && o.pop_chance !== undefined && (typeof o.pop_chance !== 'number' || !(o.pop_chance >= 0 && o.pop_chance <= 1))) throw r.err('particle.invalidOptions', `Value ${o.pop_chance} outside of range [0.0:1.0]`);
+      return { id, opts };
+    },
     suggest(b, _n, src) { return suggestResource(registryIds(src, 'minecraft:particle_type'), b).result; },
   },
   'minecraft:message': {
@@ -1132,10 +1162,19 @@ function resourceOrId(registry: string): ArgType {
     suggest(b, _n, src) { return suggestResource(src.registry(registry) ?? [], b).result; },
   };
 }
+/** the suggestions the client makes for a node of its own kind (SerializableSuggestionTypes, but ask_server) */
+const CLIENT_SUGGESTIONS: Record<string, (b: SuggestionsBuilder, n: CmdNode, src: Source) => Suggestion[]> = {
+  // SuggestLiteralString
+  'minecraft:literal': (b, n) => suggestStrings(n.suggestValues ?? [], b).result,
+  // SuggestAvailableSounds: the sound events the client has
+  'minecraft:available_sounds': (b, _n, src) => suggestResource(src.availableSounds(), b).result,
+  // SuggestSummonableEntities, with the entity's name
+  'minecraft:summonable_entities': (b, _n, src) => { const names = new Map(src.summonable.map((e) => [e.id, e.name])); return suggestResource(names.keys(), b, '', (id) => names.get(id)).result; },
+  // SuggestPostEffects: the post effects the client knows
+  'minecraft:post_effects': (b, _n, src) => suggestResource(src.postEffectIds(), b).result,
+};
 /** the suggestions of nodes with their own provider (ArgumentBuilder.suggests) */
 const CUSTOM: Record<string, (b: SuggestionsBuilder, n: CmdNode, src: Source, ctx: Ctx) => Suggestion[]> = {
-  // SuggestionProviders.SUMMONABLE_ENTITIES, with the entity's name
-  'summon entity': (b, _n, src) => { const names = new Map(src.summonable.map((e) => [e.id, e.name])); return suggestResource(names.keys(), b, '', (id) => names.get(id)).result; },
   'time set timemarker': (b, _n, src) => suggestResource(src.timeMarkers, b).result,
   // PlaceCommand.SUGGEST_TEMPLATES
   'place template template': (b, _n, src) => suggestResource(src.registry('minecraft:structure_template') ?? [], b).result,
@@ -1148,9 +1187,6 @@ const CUSTOM: Record<string, (b: SuggestionsBuilder, n: CmdNode, src: Source, ct
   'stopwatch query id': (b, _n, src) => suggestResource(src.stopwatchIds(), b).result,
   'stopwatch restart id': (b, _n, src) => suggestResource(src.stopwatchIds(), b).result,
   'stopwatch remove id': (b, _n, src) => suggestResource(src.stopwatchIds(), b).result,
-  // SuggestionProviders.POST_EFFECTS: the post effects the client knows
-  'posteffect add targets posteffect': (b, _n, src) => suggestResource(src.postEffectIds(), b).result,
-  'posteffect remove targets posteffect': (b, _n, src) => suggestResource(src.postEffectIds(), b).result,
   // ScheduleCommand.SUGGEST_SCHEDULE: the ids of what is scheduled, read as ids (a tag's cannot be: then there are none)
   'schedule clear function': (b, _n, src) => { const ids = src.scheduleIds(); return ids.some((i) => i.startsWith('#')) ? [] : suggestResource(ids, b).result; },
   // DataPackCommand.SELECTED_PACKS and UNSELECTED_PACKS (quoted when they need to be)

@@ -1,6 +1,7 @@
-// SpeleothemBlock, PointedDripstoneBlock and SulfurSpikeBlock: a stalactite that loses its hold falls with everything
-// hanging under it (the tip hurts what it lands on), a stalagmite without its footing breaks; a stalactite under a dripstone
-// block with water above grows (a sulfur spike under sulfur), down or as a stalagmite under it until the two meet; and what
+// SpeleothemBlock, PointedDripstoneBlock, SulfurSpikeBlock and (26.4) IcicleBlock: a stalactite that loses its hold falls
+// with everything hanging under it (the tip hurts what it lands on), a stalagmite without its footing breaks; a stalactite
+// under a dripstone block with water above grows (a sulfur spike under sulfur, an icicle under packed ice where it is cold
+// and dark enough), down or as a stalagmite under it until the two meet; an icicle in the warm melts away or drops; and what
 // is above the block a stalactite hangs from seeps through it: mud dries to clay, a cauldron under the tip fills.
 import { MIN_Y, TOP_Y, type Sim, type Behaviour, type FallingEntity } from './sim';
 import { F } from '../shared/stateinfo';
@@ -11,15 +12,20 @@ const COLUMN = [0.375, 0, 0.375, 0.625, 1, 0.625];
 /** fluids by their kind in the fluid table: none, water, lava */
 export const NO_FLUID = 0, WATER = 1, LAVA = 2;
 
+const sim_fluid = (sim: Sim, x: number, y: number, z: number) => sim.info.fluid[sim.get(x, y, z)];
 export class Speleothems {
   private spel: Uint8Array;
-  private pointed: number; private sulfurSpike: number; private dripstoneBlock: number; private sulfurBlock: number;
+  private pointed: number; private sulfurSpike: number; private dripstoneBlock: number; private sulfurBlock: number; private icicle: number; private packedIce: number;
+  /** BlockTags.MELTS_ICICLE_ABOVE (magma) */
+  private meltsIcicle: Uint8Array;
   private mud: number; private water: number;
   private cauldron: number; private waterCauldron: number; private lavaCauldron: number;
   constructor(private sim: Sim) {
     const b = sim.blocks, id = (n: string) => b.names.indexOf(n);
-    this.spel = sim.rules.tag('speleothems');
+    // (26.4: SpeleothemBlock.isSpeleothemWithDirection and isTip: of the tag and a speleothem block too)
+    this.spel = sim.rules.tag('speleothems').map((v, st) => (v && sim.info.isA(b.name(st), 'SpeleothemBlock') ? 1 : 0));
     this.pointed = id('pointed_dripstone'); this.sulfurSpike = id('sulfur_spike'); this.dripstoneBlock = id('dripstone_block'); this.sulfurBlock = id('sulfur');
+    this.icicle = id('icicle'); this.packedIce = id('packed_ice'); this.meltsIcicle = sim.rules.tag('melts_icicle_above');
     this.mud = id('mud'); this.water = id('water');
     this.cauldron = id('cauldron'); this.waterCauldron = id('water_cauldron'); this.lavaCauldron = id('lava_cauldron');
   }
@@ -56,12 +62,12 @@ export class Speleothems {
    * PointedDripstoneBlock.getFluidAboveStalactite: what is over the block a stalactite hangs from (mud counts as water where
    * water does not dry up): its height and state, and the fluid; null for no stalactite or no root within eleven blocks
    */
-  fluidAbove(s: number, x: number, y: number, z: number): { y: number; state: number; fluid: number } | null {
+  fluidAbove(s: number, x: number, y: number, z: number): { y: number; state: number; fluid: number; source: boolean } | null {
     if (!this.isStalactite(s)) return null;
     const root = this.findRoot(s, x, y, z, 11); if (root === null) return null;
-    const ay = root + 1, above = this.sim.get(x, ay, z);
-    const fluid = this.sb(above) === this.mud && !this.sim.waterEvaporates ? WATER : this.sim.info.fluid[above] & 3;
-    return { y: ay, state: above, fluid };
+    const ay = root + 1, above = this.sim.get(x, ay, z), mud = this.sb(above) === this.mud && !this.sim.waterEvaporates, fl = this.sim.info.fluid[above];
+    // (26.4: FluidInfo.canFillCauldron, only a source (or mud) seeps through to fill a cauldron or dry to clay)
+    return { y: ay, state: above, fluid: mud ? WATER : fl & 3, source: mud || (fl & 4) !== 0 };
   }
   /** PointedDripstoneBlock.canDripThrough: air, or a block that is neither solid nor a fluid and leaves the middle open */
   private canDripThrough(s: number, x: number, z: number): boolean {
@@ -89,8 +95,14 @@ export class Speleothems {
   tick(s: number, x: number, y: number, z: number) {
     const sim = this.sim;
     if (this.withDir(s, 'up') && !sim.rules.canSurvive(s, x, y, z, sim)) { sim.destroyBlock(x, y, z, true); return; }
-    // SpeleothemBlock.spawnFallingStalactite: each piece falls; the tip hurts by a point a block for every piece of the
-    // stalactite (at least six), forty at most
+    this.spawnFalling(s, x, y, z);
+  }
+  /**
+   * SpeleothemBlock.spawnFallingStalactite: each piece falls; the tip hurts by a point a block for every piece of the
+   * stalactite (at least six), forty at most
+   */
+  private spawnFalling(s: number, x: number, y: number, z: number) {
+    const sim = this.sim;
     let fy = y, fs = s;
     while (this.isStalactite(fs)) {
       const e: FallingEntity | null = sim.fallingBlock(fs, x, fy, z);
@@ -103,19 +115,37 @@ export class Speleothems {
    * through now and then (water about one tick in six, lava one in seventeen): mud above dries to clay, or a cauldron under
    * the tip fills a little later; then, rarely, the stalactite grows
    */
-  randomTick(s: number, x: number, y: number, z: number) {
+  randomTick(s: number, x: number, y: number, z: number, blockLight: (x: number, y: number, z: number) => number = () => 0) {
     const sim = this.sim, r = sim.random, blk = this.sb(s);
+    // IcicleBlock.randomTick: a piece below the first that would melt drops with what hangs under it (a loose tip, one over
+    // air), or breaks where it stands (a stalagmite, a tip resting on something)
+    if (blk === this.icicle && !this.startPos(s, x, y, z) && !this.stalagmiteStartPos(s, x, y, z) && this.wouldMelt(x, y, z, blockLight)) {
+      if (!this.withDir(s, 'up') && (!this.isTip(s, true) || (sim.info.flags[sim.get(x, y - 1, z)] & F.AIR) !== 0)) this.spawnFalling(s, x, y, z);
+      else sim.destroyBlock(x, y, z, true);
+      return;
+    }
     if (blk === this.pointed) this.transferFluid(s, x, y, z, r.nextFloat());
-    if (r.nextFloat() < f(0.011377778) && this.startPos(s, x, y, z)) this.grow(s, x, y, z);
+    if (r.nextFloat() < f(0.011377778) && this.startPos(s, x, y, z)) this.grow(s, x, y, z, blockLight);
   }
   /** SpeleothemBlock.isStalactiteStartPos: the top piece of a stalactite */
   private startPos(s: number, x: number, y: number, z: number) { return this.isStalactite(s) && this.sb(this.sim.get(x, y + 1, z)) !== this.sb(s); }
+  /** SpeleothemBlock.isStalagmiteStartPos: the bottom piece of a stalagmite */
+  private stalagmiteStartPos(s: number, x: number, y: number, z: number) { return this.withDir(s, 'up') && this.sb(this.sim.get(x, y - 1, z)) !== this.sb(s); }
+  /**
+   * IcicleBlock.wouldMelt: where water evaporates, in block light over 4, or within two blocks above something of
+   * melts_icicle_above (magma)
+   */
+  private wouldMelt(x: number, y: number, z: number, blockLight: (x: number, y: number, z: number) => number): boolean {
+    const sim = this.sim;
+    return sim.waterEvaporates || blockLight(x, y, z) > 4 || this.meltsIcicle[sim.get(x, y - 1, z)] === 1 || this.meltsIcicle[sim.get(x, y - 2, z)] === 1;
+  }
   private transferFluid(s: number, x: number, y: number, z: number, v: number) {
     const sim = this.sim;
     if (v > f(0.17578125)) return;
     if (!this.startPos(s, x, y, z)) return;
-    const fa = this.fluidAbove(s, x, y, z); if (!fa) return;
-    const p = fa.fluid === WATER ? f(0.17578125) : fa.fluid === LAVA ? f(0.05859375) : -1; if (p < 0 || v >= p) return;
+    const fa = this.fluidAbove(s, x, y, z); if (!fa || !fa.source) return;
+    // (Fluid.dripstoneTransferProbability: water one in about six, lava one in seventeen, compared as a double)
+    const p = fa.fluid === WATER ? 0.17578125 : fa.fluid === LAVA ? 0.05859375 : -1; if (p < 0 || v >= p) return;
     const tip = this.findTip(s, x, y, z, 11, false); if (tip === null) return;
     if (this.sb(fa.state) === this.mud && fa.fluid === WATER) {
       // the mud dries to clay (what stands on it is lifted), and a drop shows under the tip
@@ -135,7 +165,8 @@ export class Speleothems {
   /** AbstractCauldronBlock.tick: the drop arrives, if a stalactite with water or lava over its root still hangs above */
   cauldronTick(s: number, x: number, y: number, z: number) {
     const sim = this.sim, b = sim.blocks, tip = this.tipAboveCauldron(x, y, z); if (tip === null) return;
-    const fa = this.fluidAbove(sim.get(x, tip, z), x, tip, z), fluid = fa && (fa.fluid === WATER || fa.fluid === LAVA) ? fa.fluid : NO_FLUID;
+    // (PointedDripstoneBlock.getCauldronFillFluidType: only from a source, 26.4)
+    const fa = this.fluidAbove(sim.get(x, tip, z), x, tip, z), fluid = fa && fa.source && (fa.fluid === WATER || fa.fluid === LAVA) ? fa.fluid : NO_FLUID;
     if (fluid === NO_FLUID || !this.takesDrip(s, fluid)) return;
     let ns: number;
     if (this.sb(s) === this.cauldron) ns = b.id(fluid === WATER ? 'water_cauldron' : 'lava_cauldron');
@@ -144,20 +175,29 @@ export class Speleothems {
     sim.gameEvent?.('block_change', x + 0.5, y + 0.5, z + 0.5, null, ns);
     sim.event(fluid === LAVA ? 1046 : 1047, x, y, z);
   }
-  /** SpeleothemBlock.canGrow: under its own block (dripstone with a water source over it, or sulfur) */
-  private canGrow(blk: number, x: number, y: number, z: number): boolean {
+  /**
+   * SpeleothemBlock.canGrow: under its own block (dripstone with a water source over it, sulfur, or packed ice where an icicle
+   * would not melt, the piece itself a stalactite)
+   */
+  private canGrow(blk: number, s: number, x: number, y: number, z: number, blockLight: (x: number, y: number, z: number) => number): boolean {
     const sim = this.sim, above = this.sb(sim.get(x, y + 1, z));
     if (blk === this.pointed) { const fl = sim.info.fluid[sim.get(x, y + 2, z)]; return above === this.dripstoneBlock && (fl & 3) === WATER && (fl & 4) !== 0; }
+    if (blk === this.icicle) return above === this.packedIce && !this.wouldMelt(x, y, z, blockLight) && this.isStalactite(s);
     return blk === this.sulfurSpike && above === this.sulfurBlock;
   }
-  /** SpeleothemBlock.growStalactiteOrStalagmiteIfPossible */
-  private grow(s: number, x: number, y: number, z: number) {
+  /**
+   * SpeleothemBlock.growStalactiteOrStalagmiteIfPossible: (26.4) a direction picked from getNaturalGrowthDirections, up or
+   * down (VERTICAL_DIRECTION's values, up first) and only down for an icicle; getMaxGrowthLength: seven, a sulfur spike two,
+   * an icicle four
+   */
+  private grow(s: number, x: number, y: number, z: number, blockLight: (x: number, y: number, z: number) => number) {
     const sim = this.sim, blk = this.sb(s);
-    if (!this.canGrow(blk, x, y, z)) return;
-    const tip = this.findTip(s, x, y, z, blk === this.sulfurSpike ? 2 : 7, false); if (tip === null) return;
+    if (!this.canGrow(blk, s, x, y, z, blockLight)) return;
+    const tip = this.findTip(s, x, y, z, blk === this.sulfurSpike ? 2 : blk === this.icicle ? 4 : 7, false); if (tip === null) return;
     const ts = sim.get(x, tip, z);
     if (!this.freeHanging(ts) || !this.canTipGrow(ts, x, tip, z)) return;
-    if (sim.random.nextBoolean()) this.growTo(blk, x, tip, z, -1);
+    const down = blk === this.icicle ? sim.random.nextIntB(1) === 0 : sim.random.nextIntB(2) === 1;
+    if (down) this.growTo(blk, x, tip, z, -1);
     else this.growStalagmiteBelow(blk, x, tip, z);
   }
   /** SpeleothemBlock.canTipGrow: free (no fluid) in front of the tip, or the unmerged tip of one coming the other way */
@@ -170,7 +210,8 @@ export class Speleothems {
   /** SpeleothemBlock.grow: into air or water, or meeting the tip coming the other way */
   private growTo(blk: number, x: number, y: number, z: number, step: number) {
     const sim = this.sim, ty = y + step, n = sim.get(x, ty, z);
-    if (this.unmergedTip(n, step > 0 ? 'down' : 'up', blk)) {
+    // (SpeleothemBlock.shouldMergeTips: icicles do not)
+    if (this.unmergedTip(n, step > 0 ? 'down' : 'up', blk) && blk !== this.icicle) {
       // SpeleothemBlock.createMergedTips
       const upTip = this.dir(n) === 'up', stalactite = upTip ? ty + 1 : ty, stalagmite = upTip ? ty : ty - 1;
       this.create(blk, x, stalactite, z, 'down', 'tip_merge'); this.create(blk, x, stalagmite, z, 'up', 'tip_merge');
@@ -178,7 +219,8 @@ export class Speleothems {
   }
   /** SpeleothemBlock.createSpeleothem */
   private create(blk: number, x: number, y: number, z: number, d: string, thickness: string) {
-    const sim = this.sim, b = sim.blocks, wet = (sim.info.fluid[sim.get(x, y, z)] & 3) === WATER;
+    // (FluidState.isSourceOfType(WATER): waterlogged in a water source)
+    const fl = sim_fluid(this.sim, x, y, z), sim = this.sim, b = sim.blocks, wet = (fl & 3) === WATER && (fl & 4) !== 0;
     sim.setBlock(x, y, z, b.with(b.with(b.with(b.base[blk], 'vertical_direction', d), 'thickness', thickness), 'waterlogged', wet ? 'true' : 'false'), 3);
   }
   /** SpeleothemBlock.growStalagmiteBelow: down from the tip to the first stalagmite tip or footing within ten blocks */

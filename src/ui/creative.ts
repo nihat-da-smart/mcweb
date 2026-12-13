@@ -395,7 +395,8 @@ export class CreativeScreen extends ContainerScreen {
   /** getTooltipFromContainerItem: outside the item tabs the tooltip also names the tabs an item is in */
   protected itemTooltip(st: ItemStack, slot: Slot | null = null): string[] {
     const lines = super.itemTooltip(st, slot), e = st as Entry, creativeSlot = slot instanceof CreativeSlot;
-    if (e.name !== undefined) lines[0] = e.name;
+    // (the paper of an empty saved hotbar row: its item name, ITEM_NAME, is what it says; a custom name stays the stack's own)
+    if (e.locked && e.name !== undefined) lines[0] = e.name;
     if (this.tab.type === 'category' && creativeSlot) return lines;
     if (this.tab.type === 'search' && creativeSlot) for (const tag of this.visibleTags) if (this.game.survival.items.inTag(st.id, tag)) lines.splice(1, 0, '§5#minecraft:' + tag);
     let i = 1;

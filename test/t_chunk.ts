@@ -34,7 +34,12 @@ for (const file of files) {
   if (cb) { bad += cb; badChunks++; }
   // biomes (truth index (qy*4+qz)*4+qx)
   const tb = fs.readFileSync(`${dir}/${cx}_${cz}.bio`);
-  for (let qy = dimMinQ; qy < dimMaxQ; qy++) for (let qz = 0; qz < 4; qz++) for (let qx = 0; qx < 4; qx++) {
+  if (tb.length === 16 * 384 * 16) {
+    // 26.4: a biome per block (the zoom over the noise biomes, CachedChunkBiomeResolver), every fourth block checked
+    for (let y = MIN_Y + dimMinQ * 4; y < MIN_Y + dimMaxQ * 4; y += 2) for (let z = 0; z < 16; z += 3) for (let x = 0; x < 16; x += 3) {
+      bioTotal++; if (meta.biomes[tb[((y - MIN_Y) * 16 + z) * 16 + x]] !== gen.biomeNames[gen.biomeAt(cx * 16 + x, y, cz * 16 + z)]) bioBad++;
+    }
+  } else for (let qy = dimMinQ; qy < dimMaxQ; qy++) for (let qz = 0; qz < 4; qz++) for (let qx = 0; qx < 4; qx++) {
     bioTotal++; if (meta.biomes[tb[(qy * 4 + qz) * 4 + qx]] !== gen.biomeNames[r.biomes[qy + (qx + qz * 4) * 96]]) bioBad++;
   }
 }
