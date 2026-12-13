@@ -13,7 +13,7 @@ import type { ServerWaypoint } from '../game/waypoints';
 import { BOOK_TYPES, type BookType, type RecipeDisplay, type RemoteBook } from '../game/recipebook';
 import { Reader } from './buf';
 import { readTag } from './nbt';
-import { readComponent, readTags, textOf, answerCookie, storeCookie, configure, readServerLinks, type Configured, type Cookies, type ClientInfo, type LoginHooks } from './proto';
+import { readComponent, readTags, textOf, answerCookie, storeCookie, configure, readServerLinks, clientInfoOf, writeClientInfo, type Configured, type Cookies, type ClientInfo, type LoginHooks } from './proto';
 import { renderText } from '../game/cmd/text';
 import { decorateChat } from '../game/chattypes';
 import { blockArray } from '../shared/shared';
@@ -122,6 +122,9 @@ export class RemoteSession {
     this.serverLinks = cfg.serverLinks ?? [];
     this.ents = new RemoteEntities(this, this.ctx);
     this.pistons = new RemotePistons(g);
+    // (what the login sent: the options as they were then)
+    this.sentInfo = JSON.stringify(clientInfoOf(g.options));
+    g.options.onSave = this.onOptions;
     this.skins = new SkinLoader(g, (uuid, skin) => {
       if (this.ended !== null) return;
       if (uuid === this.cfg.profile.uuid.replace(/-/g, '').toLowerCase()) g.setSelfSkin(skin);
@@ -141,7 +144,7 @@ export class RemoteSession {
     if (this.reconfiguration || !this.setup) { this.end('The server asked to configure the game again'); return; }
     this.send('configuration_acknowledged'); this.conn.phase = 'configuration';
     const cfg: Configured = { registries: new Map(), registryData: new Map(), tags: new Map(), features: [], profile: this.cfg.profile };
-    this.reconfiguration = configure(this.conn, cfg, this.setup.info, this.setup.hooks, this.cookies).then((early) => ({ cfg, early }));
+    this.reconfiguration = configure(this.conn, cfg, null, this.setup.hooks, this.cookies).then((early) => ({ cfg, early }));
     this.queue.push(['@reconfigure', new Uint8Array(0)]);
   }
   /** ServerLinks: what the server links to (its bug tracker, guidelines, website...), for the server_links dialog */
@@ -185,8 +188,18 @@ export class RemoteSession {
     ids.forEach((id, i) => { const k = names.indexOf('minecraft:' + id); m[i] = k >= 0 ? k : Math.max(0, names.indexOf('minecraft:plains')); });
     this.biomeMap = m;
   }
+  /** ClientPacketListener.broadcastClientInformation: the options as the server last heard them, sent again when they change */
+  private sentInfo = '';
+  private onOptions = () => this.broadcastClientInfo();
+  broadcastClientInfo() {
+    if (this.ended !== null || !this.conn.isOpen || this.reconfiguration) return;
+    const info = clientInfoOf(this.g.options), k = JSON.stringify(info);
+    if (k === this.sentInfo) return;
+    this.sentInfo = k; this.conn.send('client_information', (w) => writeClientInfo(w, info));
+  }
   end(reason: string) {
     if (this.ended !== null) return;
+    if (this.g.options.onSave === this.onOptions) this.g.options.onSave = null;
     this.ended = reason; this.live = false;
     if (this.conn.isOpen) this.conn.close(reason);
     // (the server's resource packs go with the connection, the player's skin from it and its recipe book)

@@ -3,7 +3,7 @@
 import { trimTexture } from './armor';
 import type { Game } from './game';
 import { lightWord, type DynBatch } from './dynamic';
-import { CULL, EntityBatches, NO_CULL, OV_HURT, OV_NONE, GLINT, GLINT_ARMOR, glintSettings, glintMatrix, type ModelPart, type Sink } from './geom';
+import { CULL, EntityBatches, NO_CULL, OV_HURT, OV_NONE, PARTICLE, GLINT, GLINT_ARMOR, glintSettings, glintMatrix, quatMul, quatAxis, type ModelPart, type Sink } from './geom';
 import { Pose } from './pose';
 import { LegacyRandom } from '../gen/random';
 import { parrotPose, parrotTexture } from './mobanim';
@@ -30,9 +30,18 @@ export class Avatar {
   /** ElytraAnimationState: the spread of the wings; the motion of the tick before (AvatarRenderState.deltaMovementOnPreviousTick) */
   private eX = Math.PI / 12; private eY = 0; private eZ = -Math.PI / 12; private eXO = this.eX; private eYO = 0; private eZO = this.eZ;
   private vPrev = [0, 0, 0]; private vNow = [0, 0, 0];
+  /** ClientAvatarState: the cloak that trails the player (from the world's origin at first) */
+  private xCloak = 0; private yCloak = 0; private zCloak = 0; private xCloakO = 0; private yCloakO = 0; private zCloakO = 0;
   /** once per game tick, after the player moved */
   tick(g: Game) {
     const p = g.player;
+    // ClientAvatarState.moveCloak (AbstractClientPlayer.tick, before the player moves: towards where it was at the start of
+    // the tick), a quarter of the way, and there at once from more than ten blocks off
+    this.xCloakO = this.xCloak; this.yCloakO = this.yCloak; this.zCloakO = this.zCloak;
+    const cdx = p.ox - this.xCloak, cdy = p.oy - this.yCloak, cdz = p.oz - this.zCloak;
+    if (cdx > 10 || cdx < -10) this.xCloak = this.xCloakO = p.ox; else this.xCloak += cdx * 0.25;
+    if (cdy > 10 || cdy < -10) this.yCloak = this.yCloakO = p.oy; else this.yCloak += cdy * 0.25;
+    if (cdz > 10 || cdz < -10) this.zCloak = this.zCloakO = p.oz; else this.zCloak += cdz * 0.25;
     if (!this.started) { this.started = true; this.bodyRot = this.bodyRotO = p.yaw; }
     this.ticks++;
     // LivingEntity.tick: the body turns towards where the player walks, and never more than 50 degrees away from the head
@@ -206,7 +215,7 @@ export class Avatar {
       if (swim > 0) this.swimAnim(head, ra, la, rl, ll, pos, swim, sw > 0 ? (left ? 1 : 0) : -1, sv.usingItem);
     };
     // (a skin of the player's own from a server, with thin arms or not)
-    const own = g.selfSkin, root = M.get(own?.slim && M.has('player_slim#main') ? 'player_slim#main' : 'player#main');
+    const own = g.selfSkin?.tex ? g.selfSkin : null, root = M.get(own?.slim && M.has('player_slim#main') ? 'player_slim#main' : 'player#main');
     animate(root);
     // PlayerModel.setupAnim: the parts of the outer layer the skin customisation shows
     const parts = g.options.modelParts, shown = (k: string) => parts[k] !== false;
@@ -214,8 +223,13 @@ export class Avatar {
     root.child('right_arm').child('right_sleeve').visible = shown('right_sleeve'); root.child('left_arm').child('left_sleeve').visible = shown('left_sleeve');
     root.child('right_leg').child('right_pants').visible = shown('right_pants_leg'); root.child('left_leg').child('left_pants').visible = shown('left_pants_leg');
     const s = this.sink, lw = lightWord(light);
-    s.batch = out.get(own?.tex ?? 'player/wide/steve', NO_CULL, sv.hurtTime > 0 || sv.dead ? OV_HURT : OV_NONE); s.light = lw; s.r = s.g = s.b = s.a = 1;
-    root.render(P, s);
+    // LivingEntityRenderer.submit: an invisible player shows no body (Entity.isInvisibleTo), unless it is on a team that sees
+    // its invisible friends: then the body at 15% (RenderTypes.itemEntityTranslucentCull)
+    const invisible = sv.effects.has('invisibility'), ghost = invisible && !!g.mobs.teamOf(g.mobs.player)?.seeFriendlyInvisibles;
+    if (!invisible || ghost) {
+      s.batch = out.get(own?.tex ?? 'player/wide/steve', ghost ? PARTICLE : NO_CULL, sv.hurtTime > 0 || sv.dead ? OV_HURT : OV_NONE); s.light = lw; s.r = s.g = s.b = 1; s.a = ghost ? 0.15 : 1;
+      root.render(P, s); s.a = 1;
+    }
     // HumanoidArmorLayer: chest, legs, feet, head, each with the model of its slot and the textures of its equipment asset
     // (EquipmentLayerRenderer; armour never takes the red of a hurt player)
     const eqAssets = g.assets.equipment;
@@ -237,8 +251,28 @@ export class Avatar {
       // ItemStack.hasFoil: the shimmer over it (armorCutoutNoCullGlint, or trimmedArmorGlint over a trim)
       if (g.hand.foil(st.id, st)) this.armorGlint(ar, P, s, out, lw);
     }
-    // WingsLayer: the wings of what is worn on the chest (EquipmentClientInfo.LayerType.WINGS), a little behind the back
+    // CapeLayer: the cape of the player's own profile (from a server), unless it is invisible, the skin customisation hides it
+    // or what is worn on the chest has wings; armour there pushes it out a little. AvatarRenderer.extractCapeState: it lifts
+    // as the cloak trails the body, swings with the walk, and leans back less as a glide sets in
     const chest = sv.inv.items[38], ceq = chest ? g.itemData.get(chest.id, 'equippable') : null;
+    const chestAsset = ceq?.asset_id ? String(ceq.asset_id).replace(/^minecraft:/, '') : null, chestLayers = chestAsset && eqAssets ? eqAssets[chestAsset] : null;
+    const cape = g.selfSkin?.cape;
+    if (cape && !invisible && shown('cape') && !chestLayers?.wings?.length && M.has('player#cape')) {
+      const cr = M.get('player#cape'); animate(cr);
+      const cp = cr.child('body').child('cape');
+      const dx = lerp(partial, this.xCloakO, this.xCloak) - lerp(partial, p.ox, p.x), dy = lerp(partial, this.yCloakO, this.yCloak) - lerp(partial, p.oy, p.y), dz = lerp(partial, this.zCloakO, this.zCloak) - lerp(partial, p.oz, p.z);
+      const yb = bodyRot * RAD, fx = Math.sin(yb), fz = -Math.cos(yb), ft = p.fallFlyTicks + partial, ffs = Math.min(Math.max((ft * ft) / 100, 0), 1);
+      let flap = Math.max(-6, Math.min(32, dy * 10));
+      const lean = Math.max(0, Math.min(150, (dx * fx + dz * fz) * 100 * (1 - ffs))), lean2 = Math.max(-20, Math.min(20, (dx * fz - dz * fx) * 100));
+      flap += Math.sin(lerp(partial, p.walkDistO, p.walkDist) * 6) * 32 * lerp(partial, p.bobO, p.bob);
+      // PlayerCapeModel.setupAnim: rotateY(-pi), rotateX(6 + lean / 2 + flap), rotateZ(lean2 / 2), rotateY(180 - lean2 / 2)
+      cp.quat = quatMul(quatMul(quatMul(quatAxis(-Math.PI, 0, 1, 0), quatAxis((6 + lean / 2 + flap) * RAD, 1, 0, 0)), quatAxis((lean2 / 2) * RAD, 0, 0, 1)), quatAxis((180 - lean2 / 2) * RAD, 0, 1, 0));
+      P.push();
+      if (chestLayers?.humanoid?.length) P.translate(0, -0.053125, 0.06875);
+      s.batch = out.get(cape, CULL, OV_NONE); s.light = lw; s.r = s.g = s.b = s.a = 1;
+      cr.render(P, s); P.pop();
+    }
+    // WingsLayer: the wings of what is worn on the chest (EquipmentClientInfo.LayerType.WINGS), a little behind the back
     if (chest && ceq?.asset_id && M.has('elytra#main')) {
       const asset = String(ceq.asset_id).replace(/^minecraft:/, ''), layers = eqAssets ? eqAssets[asset]?.wings : null;
       if (layers) {
@@ -248,9 +282,11 @@ export class Avatar {
         lw2.y = crouch ? 3 : 0; lw2.xRot = lerp(partial, this.eXO, this.eX); lw2.zRot = lerp(partial, this.eZO, this.eZ); lw2.yRot = lerp(partial, this.eYO, this.eY);
         rw.yRot = -lw2.yRot; rw.y = lw2.y; rw.xRot = lw2.xRot; rw.zRot = -lw2.zRot;
         P.push(); P.translate(0, 0, 0.125);
+        // (WingsLayer.getPlayerElytraTexture: the profile's elytra texture, else its cape when that shows)
+        const self = g.selfSkin?.elytra ?? (shown('cape') ? g.selfSkin?.cape : undefined);
         for (const l of layers) {
           const c = l.dyeable ? chest.color ?? l.dye ?? 0 : 0xffffff; if (l.dyeable && !c) continue;
-          s.batch = out.get('equipment/wings/' + l.texture, NO_CULL, OV_NONE); s.light = lw; s.r = ((c >> 16) & 255) / 255; s.g = ((c >> 8) & 255) / 255; s.b = (c & 255) / 255; s.a = 1;
+          s.batch = out.get((l as { player?: boolean }).player && self ? self : 'equipment/wings/' + l.texture, NO_CULL, OV_NONE); s.light = lw; s.r = ((c >> 16) & 255) / 255; s.g = ((c >> 8) & 255) / 255; s.b = (c & 255) / 255; s.a = 1;
           wr.render(P, s);
         }
         if (g.hand.foil(chest.id, chest)) this.armorGlint(wr, P, s, out, lw);

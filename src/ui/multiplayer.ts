@@ -10,7 +10,7 @@ import { ServerPacks, type PackStatus } from '../net/packs';
 import type { Connection } from '../net/connection';
 import type { Gfx } from './gfx';
 import type { Game } from '../engine/game';
-import { pingServer, login, textOf, offlineUuid, TransferError, type ServerStatus, type Cookies, type LoginHooks, type Configured } from '../net/proto';
+import { pingServer, login, textOf, offlineUuid, TransferError, clientInfoOf, type ServerStatus, type Cookies, type LoginHooks, type Configured } from '../net/proto';
 import { PROTOCOL_VERSION } from '../net/packets';
 import { RemoteSession, loadNetData, type ServerRef } from '../net/session';
 import { renderText } from '../game/cmd/text';
@@ -282,8 +282,7 @@ export async function connect(game: Game, parent: Screen | null, server: ServerD
     () => server.packs ?? 'prompt', (s) => { server.packs = s; saveSingleServer(server); }, (why) => link?.close(why), (c) => comp(game, c), { name, uuid: await offlineUuid(name) });
   try {
     const net = await loadNetData();
-    const o = game.options;
-    const info = { language: 'en_us', viewDistance: o.renderDistance, chatVisibility: 0, chatColors: true, modelParts: 0x7f, mainHand: 1, textFiltering: false, allowsListing: true, particles: 0 };
+    const info = clientInfoOf(game.options);
     const hooks: LoginHooks = {
       status: (t) => { scr.status = t; },
       configuring: () => { configuring = true; },

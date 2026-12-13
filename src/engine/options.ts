@@ -92,8 +92,12 @@ export class Options {
   }
   save() {
     const o: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(this)) if (k !== 'keys' && k !== 'cameraType' && k !== 'smoothCamera' && k !== 'hideGui' && k !== 'fullscreen') o[k] = v;
+    for (const [k, v] of Object.entries(this)) if (k !== 'keys' && k !== 'cameraType' && k !== 'smoothCamera' && k !== 'hideGui' && k !== 'fullscreen' && k !== 'onSave') o[k] = v;
     o.keys = this.keys.toJSON();
     try { localStorage.setItem('mcweb.options', JSON.stringify(o)); } catch { /* storage full or blocked */ }
+    // (Options.broadcastOptions: a server is told what changed)
+    this.onSave?.();
   }
+  /** not saved: called after the options were saved (a server's session sends them on) */
+  onSave: (() => void) | null = null;
 }

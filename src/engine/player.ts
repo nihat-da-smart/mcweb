@@ -138,6 +138,8 @@ export class Player {
     // LocalPlayer.aiStep: on a mount that can sprint (a camel) the sprint key starts a sprint that lasts while going forwards
     if (mountSprints && this.keys.forward && !this.keys.backward && (wasSprinting || this.keys.sprint)) this.sprinting = true;
     this.fovMod += ((this.scoping() ? 0.1 : 1) - this.fovMod) * 0.5;
+    // AbstractClientPlayer.aiStep then rideTick: the bob eases off as ever (nothing under the feet), then is reset (resetBob)
+    this.bobO = f(this.bob * f(0.6)); this.bob = 0;
     this.updateFluids();
     this.firstTick = false;
   }
@@ -250,6 +252,7 @@ export class Player {
     const m = this.collide(dx, dy, dz);
     this.x += m[0]; this.y += m[1]; this.z += m[2];
     if (m[1] !== dy) { this.onGround = dy < 0; this.vy = 0; }
+    this.walkDist = f(this.walkDist + f(f(Math.sqrt(f(f(f(m[0]) * f(m[0])) + f(f(m[2]) * f(m[2]))))) * f(0.6)));
   }
   private canFallAtLeast(dx: number, dz: number, h: number): boolean {
     const b = this.box();
@@ -325,7 +328,14 @@ export class Player {
     return this.blocks.is(below, 'ladder') && this.blocks.get(below, 'facing') === this.blocks.get(s, 'facing');
   }
 
+  /** LocalPlayer.move: what the move took the player across adds to the distance walked (ClientAvatarState.addWalkDistance) */
   private move(dx: number, dy: number, dz: number, shift: boolean) {
+    const x0 = this.x, z0 = this.z;
+    this.moveBody(dx, dy, dz, shift);
+    const mx = f(this.x - x0), mz = f(this.z - z0);
+    this.walkDist = f(this.walkDist + f(f(Math.sqrt(f(f(mx * mx) + f(mz * mz)))) * f(0.6)));
+  }
+  private moveBody(dx: number, dy: number, dz: number, shift: boolean) {
     if (this.noClip) { this.x += dx; this.y += dy; this.z += dz; this.horizontalCollision = this.verticalCollision = this.minorCollision = false; this.onGround = false; this.hasSupport = false; return; }
     const px = this.x, pz = this.z;
     if (this.stuck) { dx *= this.stuck[0]; dy *= this.stuck[1]; dz *= this.stuck[2]; this.stuck = null; this.vx = this.vy = this.vz = 0; }
@@ -561,6 +571,10 @@ export class Player {
     if (this.eyeInWater) this.waterVisionTime = Math.min(600, this.waterVisionTime + (this.spectator ? 10 : 1)); else if (this.waterVisionTime > 0) this.waterVisionTime = Math.max(0, this.waterVisionTime - 10);
     if (this.flying) { const up = (inp.jump ? 1 : 0) - (inp.shift ? 1 : 0); if (up !== 0) this.vy += up * f(this.flySpeed * 3); }
 
+    // AbstractClientPlayer.updateBob (aiStep, before the player moves): towards the speed of the last tick on the ground, at
+    // most 0.1
+    const tb = this.onGround && !this.swimming ? Math.min(f(0.1), f(Math.hypot(this.vx, this.vz))) : 0;
+    this.bob = f(this.bob + f(f(tb - this.bob) * f(0.4)));
     // LivingEntity.aiStep
     if (this.jumpDelay > 0) this.jumpDelay--;
     if (this.vx * this.vx + this.vz * this.vz < 9.0e-6) { this.vx = 0; this.vz = 0; }
@@ -596,10 +610,6 @@ export class Player {
     // the rest is scaled by it: Mth.lerp(effectScale, 1, modifier))
     const fovTarget = this.bowTicks < 0 && this.scoping() ? 0.1 : 1 + (fm - 1) * this.fovEffectScale();
     this.fovMod += (fovTarget - this.fovMod) * 0.5; this.fovMod = Math.min(Math.max(this.fovMod, 0.1), 1.5);
-    const hd = Math.hypot(this.x - this.ox, this.z - this.oz);
-    this.walkDist += Math.min(hd * 0.6, 1);
-    const tb = this.onGround && !this.swimming ? Math.min(0.1, Math.hypot(this.vx, this.vz)) : 0;
-    this.bob += (tb - this.bob) * 0.4;
     this.firstTick = false;
   }
   /** LivingEntity.canGlide (Player: not while flying): in the air, riding nothing, not levitating, with a glider on */

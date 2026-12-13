@@ -11,7 +11,7 @@ import type { Arrow, Bullet } from '../game/projectiles';
 import type { Cart, Carts } from '../game/carts';
 import type { Boat, Boats } from '../game/boats';
 import { lightWord } from './dynamic';
-import { ModelSet, ModelPart, EntityBatches, CULL, NO_CULL, DECAL, SHADOW, SWIRL, PARTICLE, WATER_MASK, OV_NONE, OV_HURT, OV_WHITE, Sink, GLINT, GLINT_ARMOR, glintSettings, glintMatrix } from './geom';
+import { ModelSet, ModelPart, EntityBatches, CULL, NO_CULL, DECAL, SHADOW, SWIRL, PARTICLE, WATER_MASK, OV_NONE, OV_HURT, OV_WHITE, Sink, GLINT, GLINT_ARMOR, glintSettings, glintMatrix, quatMul, quatAxis } from './geom';
 import { F, StateInfo } from '../shared/stateinfo';
 import { Pose, diffuse } from './pose';
 import { DYE } from './special';
@@ -92,7 +92,7 @@ export class MobRenderer {
   /** the texture of a worn stack's armour trim on a layer type (null: none) */
   trimOf: ((st: ItemStack, layerType: string) => string | null) | null = null;
   /** the layers of an item's equipment asset for a layer type (EquipmentClientInfo: horse_body, horse_saddle...) */
-  equipLayers: ((id: string, type: string) => { texture: string; dye?: number; dyeable?: boolean }[]) | null = null;
+  equipLayers: ((id: string, type: string) => { texture: string; dye?: number; dyeable?: boolean; player?: boolean }[]) | null = null;
   /** the in-use look of an item after some ticks of use (-1: as ever) */
   usingVariant: (id: string, ticks: number) => number = () => -1;
   /** Entity.isInvisibleTo: a spectator sees invisible mobs (see-through), set by the game every frame */
@@ -674,6 +674,31 @@ export class MobRenderer {
       const root = M.get(layer), arm = root.children.get(leftOff ? 'left_arm' : 'right_arm');
       if (arm) { P.push(); root.transform(P); arm.transform(P); P.rotate(0, -90); P.rotate(1, 180); P.translate((leftOff ? -1 : 1) / 16, 2 / 16, -10 / 16); this.held(P, m.data.offhand, leftOff, light, -1); P.pop(); }
     }
+    // CapeLayer: a mannequin's (or another player's) cape, unless it is invisible, the cape part is hidden or what it wears
+    // on its chest has wings; armour there pushes it out a little. AvatarRenderer.extractCapeState: it lifts as the cloak
+    // trails the body (and would swing with the walk, but neither a mannequin nor another player adds to its walked
+    // distance: only the player itself does)
+    const chest = (m.data.armor as ({ id: string } | null)[] | undefined)?.[1] ?? null;
+    const avatar = m.def.type === 'mannequin' ? m as unknown as { cape(): string | null; elytra(): string | null; parts: number; xCloak: number; yCloak: number; zCloak: number; xCloakO: number; yCloakO: number; zCloakO: number } : null;
+    const cape = avatar && !m.invisible && (avatar.parts & 1) ? avatar.cape() : null;
+    if (cape && M.has('player#cape') && !(chest && this.equipLayers?.(chest.id, 'wings').length)) {
+      const root = M.get('player#cape'); this.anim(root, m, partial, headYaw, headPitch);
+      const cp = root.children.get('body')?.children.get('cape');
+      if (cp && avatar) {
+        const dx = lerp(avatar.xCloakO, avatar.xCloak, partial) - lerp(m.ox, m.x, partial), dy = lerp(avatar.yCloakO, avatar.yCloak, partial) - lerp(m.oy, m.y, partial), dz = lerp(avatar.zCloakO, avatar.zCloak, partial) - lerp(m.oz, m.z, partial);
+        const yb = rotLerp(partial, m.yBodyRotO, m.yBodyRot) * (Math.PI / 180), fx = Math.sin(yb), fz = -Math.cos(yb);
+        const flap = Math.max(-6, Math.min(32, dy * 10));
+        const lean = Math.max(0, Math.min(150, (dx * fx + dz * fz) * 100)), lean2 = Math.max(-20, Math.min(20, (dx * fz - dz * fx) * 100));
+        // PlayerCapeModel.setupAnim: rotateY(-pi), rotateX(6 + lean / 2 + flap), rotateZ(lean2 / 2), rotateY(180 - lean2 / 2)
+        const D = Math.PI / 180;
+        cp.quat = quatMul(quatMul(quatMul(quatAxis(-Math.PI, 0, 1, 0), quatAxis((6 + lean / 2 + flap) * D, 1, 0, 0)), quatAxis((lean2 / 2) * D, 0, 0, 1)), quatAxis((180 - lean2 / 2) * D, 0, 1, 0));
+        P.push();
+        if (chest && this.equipLayers?.(chest.id, 'humanoid').length) P.translate(0, -0.053125, 0.06875);
+        // (RenderTypes.entitySolid)
+        s.batch = out.get(cape, CULL, OV_NONE); s.light = lightWord(light); s.r = s.g = s.b = s.a = 1; s.flat = false;
+        root.render(P, s); P.pop();
+      }
+    }
     // ParrotOnShoulderLayer: the parrots on a player's shoulders (another player on a server), sitting with its walk and head
     const shoulder = m.data.shoulder as (string | null)[] | undefined;
     if (shoulder && M.has('parrot#main')) for (let i = 0; i < 2; i++) {
@@ -718,9 +743,11 @@ export class MobRenderer {
       const lw = wr.children.get('left_wing'), rw = wr.children.get('right_wing');
       if (lw && rw) { lw.xRot = rw.xRot = 0.2617994; lw.zRot = -0.2617994; rw.zRot = 0.2617994; lw.yRot = rw.yRot = 0; }
       P.push(); P.translate(0, 0, 0.125);
+      // (WingsLayer.getPlayerElytraTexture: a mannequin's or another player's elytra texture, else its cape when it shows)
+      const own = avatar ? avatar.elytra() ?? (avatar.parts & 1 ? avatar.cape() : null) : null;
       for (const l of wingLayers) {
         const c = l.dyeable ? wing.color ?? l.dye ?? 0 : 0xffffff; if (l.dyeable && !c) continue;
-        s.batch = out.get('equipment/wings/' + l.texture, NO_CULL, OV_NONE); s.light = lightWord(light); s.a = 1; s.flat = false;
+        s.batch = out.get(l.player && own ? own : 'equipment/wings/' + l.texture, NO_CULL, OV_NONE); s.light = lightWord(light); s.a = 1; s.flat = false;
         s.r = ((c >> 16) & 255) / 255; s.g = ((c >> 8) & 255) / 255; s.b = (c & 255) / 255;
         wr.render(P, s);
       }

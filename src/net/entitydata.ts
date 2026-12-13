@@ -52,16 +52,18 @@ export function readParticle(r: Reader, ctx: DataContext): Particle {
 }
 
 /** ResolvableProfile.STREAM_CODEC: a whole profile or a partial one, and the skin it is drawn in */
-export interface Profile { name?: string; id?: string; properties: [string, string][]; texture?: string; model?: 'slim' | 'wide' }
+export interface Profile { name?: string; id?: string; properties: [string, string][]; texture?: string; cape?: string; elytra?: string; model?: 'slim' | 'wide' }
 export function readProfile(r: Reader): Profile {
   const p: Profile = { properties: [] };
   const props = () => { const n = r.varInt(); for (let i = 0; i < n; i++) { const k = r.str(64), v = r.str(32767); r.opt(() => r.str(1024)); p.properties.push([k, v]); } };
   if (r.bool()) { p.id = r.uuid(); p.name = r.str(16); props(); }
   else { p.name = r.opt(() => r.str(16)) ?? undefined; p.id = r.opt(() => r.uuid()) ?? undefined; props(); }
   // PlayerSkin.Patch: the body, cape and elytra textures, the model
-  const body = r.opt(() => r.id()); r.opt(() => r.id()); r.opt(() => r.id());
+  const body = r.opt(() => r.id()), cape = r.opt(() => r.id()), elytra = r.opt(() => r.id());
   const slim = r.opt(() => r.bool());
   if (body) p.texture = body;
+  if (cape) p.cape = cape;
+  if (elytra) p.elytra = elytra;
   if (slim !== null) p.model = slim ? 'slim' : 'wide';
   return p;
 }

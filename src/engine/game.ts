@@ -518,10 +518,10 @@ export class Game {
   private tints: Tints | null = null;
   /** a reload of the resources under way */
   private reloading: Promise<void> | null = null;
-  /** the player's own skin from a server (its profile's textures), else the game's */
-  selfSkin: { tex: string; slim: boolean; rgba: Uint8Array } | null = null;
-  setSelfSkin(s: { tex: string; slim: boolean; rgba: Uint8Array } | null) {
-    this.selfSkin = s; this.hand.slim = !!s?.slim; this.renderer.setSkinPixels(s ? s.rgba : null);
+  /** the player's own skin, cape and elytra from a server (its profile's textures), else the game's */
+  selfSkin: { tex: string | null; slim: boolean; rgba: Uint8Array | null; cape?: string; elytra?: string } | null = null;
+  setSelfSkin(s: { tex: string | null; slim: boolean; rgba: Uint8Array | null; cape?: string; elytra?: string } | null) {
+    this.selfSkin = s; this.hand.slim = !!s?.tex && s.slim; this.renderer.setSkinPixels(s?.rgba ?? null);
   }
   /** whether the resources are being loaded again now (a pack added meanwhile waits for the next reload) */
   get isReloading() { return this.reloading !== null; }
@@ -3497,7 +3497,8 @@ export class Game {
       let roll: Mat | null = null;
       // (GameRenderer.bobView: only when the camera is the player)
       if (this.options.viewBobbing && !sp) {
-        const wd = -(p.walkDistO + (p.walkDist - p.walkDistO) * a), b = p.bobO + (p.bob - p.bobO) * a;
+        // (ClientAvatarState.getBackwardsInterpolatedWalkDistance: from the walked distance on, a tick ahead of the interpolation)
+        const wd = -(p.walkDist + (p.walkDist - p.walkDistO) * a), b = p.bobO + (p.bob - p.bobO) * a;
         roll = mul(translate(Math.sin(wd * Math.PI) * b * 0.5, -Math.abs(Math.cos(wd * Math.PI) * b), 0), mul(rotZ((Math.sin(wd * Math.PI) * b * 3 * Math.PI) / 180), rotX((Math.abs(Math.cos(wd * Math.PI - 0.2) * b) * 5 * Math.PI) / 180)));
       }
       {
@@ -3840,7 +3841,8 @@ export class Game {
         const px = p.ox + (p.x - p.ox) * pt, py = p.oy + (p.y - p.oy) * pt, pz = p.oz + (p.z - p.oz) * pt, light = w.getLight(Math.floor(p.x), Math.floor(p.y + p.eyeHeight), Math.floor(p.z));
         this.avatar.draw(this, this.special.batches, this.effects.solid, frame.x, frame.y, frame.z, pt, light);
         if (sv.fireTicks > 0 && !sv.dead) this.effects.flame(px - frame.x, py - frame.y, pz - frame.z, p.width, p.height, frame.yaw, light);
-        if (!this.sleep.sleeping) drawShadow(this.special.batches, w, this.info, px, py, pz, 0.5 * p.scale, 1, frame.x, frame.y, frame.z, darken);
+        // (EntityRenderer.extractRenderState: an invisible entity casts no shadow)
+        if (!this.sleep.sleeping && !sv.effects.has('invisibility')) drawShadow(this.special.batches, w, this.info, px, py, pz, 0.5 * p.scale, 1, frame.x, frame.y, frame.z, darken);
       }
       frame.dynSolid = this.effects.solid; frame.dynTrans = this.effects.trans; frame.dynCrack = this.effects.crack;
       // rain and snow around the camera, lightning, and how far the rain lets one see

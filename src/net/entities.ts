@@ -60,7 +60,20 @@ const dec = (v: number) => v / 4096;
 const EQUIPMENT = ['mainhand', 'offhand', 'feet', 'legs', 'chest', 'head', 'body', 'saddle'];
 const DEFAULT_SKINS = ['slim/alex', 'slim/ari', 'slim/efe', 'slim/kai', 'slim/makena', 'slim/noor', 'slim/steve', 'slim/sunny', 'slim/zuri', 'wide/alex', 'wide/ari', 'wide/efe', 'wide/kai', 'wide/makena', 'wide/noor', 'wide/steve', 'wide/sunny', 'wide/zuri'];
 /** a mannequin's profile that wears a skin that came from a server */
-const skinProfile = (s: Skin): Tag => ({ t: 'compound', v: new Map<string, Tag>([['texture', { t: 'string', v: s.tex }], ['model', { t: 'string', v: s.slim ? 'slim' : 'wide' }]]) });
+/**
+ * the profile a puppet is drawn with: the skin (the default skin of the id where there is none), the model, the cape and the
+ * elytra; `patch` (PlayerSkin.with): what a mannequin's profile says over what its textures give
+ */
+const skinProfile = (s: Skin | null, uuid: string | undefined, patch: { texture?: string; model?: string; cape?: string; elytra?: string } = {}): Tag => {
+  const def = uuid ? defaultSkin(uuid) : 'slim/alex';
+  const tex = patch.texture ?? s?.tex ?? 'minecraft:entity/player/' + def;
+  const model = patch.model ?? (s?.tex ? (s.slim ? 'slim' : 'wide') : def.startsWith('slim') ? 'slim' : 'wide');
+  const v = new Map<string, Tag>([['texture', { t: 'string', v: tex }], ['model', { t: 'string', v: model }]]);
+  const cape = patch.cape ?? s?.cape, elytra = patch.elytra ?? s?.elytra;
+  if (cape) v.set('cape', { t: 'string', v: cape });
+  if (elytra) v.set('elytra', { t: 'string', v: elytra });
+  return { t: 'compound', v };
+};
 /** DefaultPlayerSkin.get: one of the default skins by the profile's id (UUID.hashCode) */
 export function defaultSkin(uuid: string): string {
   const h = BigInt('0x' + uuid.replace(/-/g, '')), most = h >> 64n, least = h & ((1n << 64n) - 1n), hilo = most ^ least;
@@ -480,7 +493,7 @@ export class RemoteEntities {
   }
   /** a player's skin came: the puppets of that player wear it */
   skinReady(uuid: string, skin: Skin) {
-    for (const e of this.byId.values()) if (e.type === 'player' && e.mob && e.uuid.replace(/-/g, '').toLowerCase() === uuid) (e.mob as unknown as Mannequin).profile = skinProfile(skin);
+    for (const e of this.byId.values()) if (e.type === 'player' && e.mob && e.uuid.replace(/-/g, '').toLowerCase() === uuid) (e.mob as unknown as Mannequin).profile = skinProfile(skin, e.uuid);
   }
   playerInfoRemove(r: Reader) {
     for (const id of r.list(() => r.uuid())) this.players.delete(id);
@@ -496,8 +509,7 @@ export class RemoteEntities {
       const info = this.players.get(e.uuid), m = g.mobs.puppet('mannequin', e.x, e.y, e.z);
       if (!m) return;
       const man = m as unknown as Mannequin;
-      const own = this.s.skins.get(e.uuid), skin = defaultSkin(e.uuid);
-      man.profile = own ? skinProfile(own) : { t: 'compound', v: new Map<string, Tag>([['texture', { t: 'string', v: 'minecraft:entity/player/' + skin }], ['model', { t: 'string', v: skin.startsWith('slim') ? 'slim' : 'wide' }]]) };
+      man.profile = skinProfile(this.s.skins.get(e.uuid) ?? null, e.uuid);
       man.description = null;
       m.data.customName = info?.name ?? 'Player'; m.data.nameVisible = true; m.data.remotePlayer = e.uuid; m.data.remoteName = info?.name ?? 'Player';
       this.livingInit(e, m);
@@ -689,12 +701,19 @@ export class RemoteEntities {
     }
   }
   /** the profile of a mannequin or a player as its skin (PlayerSkin.Patch, else the default for its id) */
+  /**
+   * ClientMannequin.updateSkin: a mannequin's profile from the server, drawn at once with what it says (the default skin of its
+   * id, else Alex's), then with the textures its properties name once they have come (PlayerSkinRenderCache.lookup); a
+   * profile that names a player without its properties stays as it is (no lookup of the player's profile here)
+   */
   profileSkin(m: Mob, p: Profile) {
-    const man = m as unknown as Mannequin;
-    const tex = p.texture ?? (p.id ? 'minecraft:entity/player/' + defaultSkin(p.id) : 'minecraft:entity/player/slim/alex');
-    const model = p.model ?? (tex.includes('/slim/') ? 'slim' : 'wide');
-    man.profile = { t: 'compound', v: new Map<string, Tag>([['texture', { t: 'string', v: tex }], ['model', { t: 'string', v: model }]]) };
+    const man = m as unknown as Mannequin, patch = { texture: p.texture, model: p.model, cape: p.cape, elytra: p.elytra };
+    // (with neither an id nor textures: Mannequin.DEFAULT_PROFILE's skin, slim Alex)
+    man.profile = skinProfile(null, p.id, patch);
+    const serial = ++this.profileSerial; this.profileOf.set(m, serial);
+    void this.s.skins.load(p.properties)?.then((skin) => { if (skin && this.profileOf.get(m) === serial && !m.removed) man.profile = skinProfile(skin, p.id, patch); });
   }
+  private profileSerial = 0; private profileOf = new WeakMap<Mob, number>();
   private critParticles(e: REntity, kind: string) {
     const fx = this.s.g.effects, h = e.info[1];
     for (let i = 0; i < 16; i++) {
@@ -796,6 +815,8 @@ export class RemoteEntities {
             m.x = e.x; m.y = e.y; m.z = e.z; m.yRot = e.yRot; m.xRot = e.xRot; m.onGround = e.onGround;
           }
           m.remoteTick();
+          // (another player's cloak, or a mannequin's: ClientAvatarState as AbstractClientPlayer and ClientMannequin tick it)
+          if (e.type === 'player' || e.type === 'mannequin') (m as unknown as Mannequin).cloakTick();
           applyClientAnim(m);
           break;
         }

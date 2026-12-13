@@ -169,7 +169,8 @@ const equipment = {}, equipmentTrims = {};
     // armour of the same material) or texture
     if (Array.isArray(j.trim_overrides) && j.trim_overrides.length) equipmentTrims[f.slice(0, -5)] = j.trim_overrides.map((o) => ({ material: o.when?.material ? strip(o.when.material) : null, pattern: o.when?.pattern ? strip(o.when.pattern) : null, palette: o.palette ? strip(o.palette) : null, texture: o.texture ? strip(o.texture) : null }));
     // every layer type: armour on players (humanoid), on horses (horse_body), saddles (horse_saddle, donkey_saddle...)
-    for (const type of Object.keys(layers).sort()) e[type] = layers[type].map((l) => ({ texture: strip(l.texture), ...(l.dyeable ? { dye: (l.dyeable.color_when_undyed ?? 0) & 0xffffff, dyeable: true } : {}) }));
+    // (use_player_texture: a player's elytra or cape texture in place of the layer's, WingsLayer)
+    for (const type of Object.keys(layers).sort()) e[type] = layers[type].map((l) => ({ texture: strip(l.texture), ...(l.dyeable ? { dye: (l.dyeable.color_when_undyed ?? 0) & 0xffffff, dyeable: true } : {}), ...(l.use_player_texture ? { player: true } : {}) }));
     if (Object.keys(e).length) equipment[f.slice(0, -5)] = e;
   }
 }

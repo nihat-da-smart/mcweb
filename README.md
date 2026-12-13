@@ -1284,8 +1284,9 @@ What works on a server:
   server finishing them); picking blocks and entities
 - the server's entities, each drawn as the port's own kind of thing: mobs (with their variants, colours, ages,
   poses, equipment, hurt and death), other players (in their own skins when the server gives their profiles one,
-  thin arms and old 64x32 skins included, else the default skin of their id; with their names and the parrots on
-  their shoulders, as on yours), dropped
+  thin arms and old 64x32 skins included, else the default skin of their id; with their capes, which lift as they
+  move and show on their elytras; with their names and the parrots on their shoulders, as on yours), mannequins (in
+  the skin and cape their profile's textures name, and what the profile puts over them), dropped
   items and orbs (which fall and slide here between the server's word), arrows, thrown items, fireballs, rockets,
   primed TNT, falling blocks, boats, minecarts, paintings, item frames, displays, end crystals and lightning;
   attacking and using them
@@ -1316,7 +1317,10 @@ What works on a server:
   ends the connection), then fetches the pack through the bridge (with a toast for the progress), checks its SHA-1,
   lays it over your own packs and loads the resources again; the server hears each step. The server's entry on the
   list remembers the answer (Edit: Server Resource Packs, Enabled, Disabled or Prompt), and the packs go when you leave
-- your own skin, when the server gives your profile one (as on servers with a skin plugin), on your body and your arm
+- your own skin and cape, when the server gives your profile them (as on servers with a skin plugin), on your body
+  and your arm; the cape trails and swings as you walk, and shows on your elytra
+- your settings as the server knows them: the parts of your skin you show (Skin Customization), your main hand,
+  language, view distance and chat settings, sent again whenever you change them
 - the recipe book as the server keeps it: the recipes you know (grouped and sorted as the game's client has them),
   new ones shown and told of with a toast, the book's settings, and a click on a recipe asking the server to fill the
   grid (with the ghost of the recipe when the items are not there)

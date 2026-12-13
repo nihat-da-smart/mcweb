@@ -152,16 +152,19 @@ export async function login(host: string, port: number, name: string, info: Clie
 }
 /**
  * ClientConfigurationPacketListenerImpl: the configuration phase, after the login or when the server asks for it again
- * (a proxy moving the player to another server). The brand and the client's settings go first; the registries, tags and
- * features fill `cfg`. Resolves, in the play phase, with the packets that came before the game takes over.
+ * (a proxy moving the player to another server). After the login the brand and the client's settings go first
+ * (ClientHandshakePacketListenerImpl.handleLoginFinished; `info` null: configured again, they are not sent); the registries,
+ * tags and features fill `cfg`. Resolves, in the play phase, with the packets that came before the game takes over.
  */
-export function configure(c: Connection, cfg: Configured, info: ClientInfo, hooks: LoginHooks, cookies: Cookies): Promise<[string, Uint8Array][]> {
+export function configure(c: Connection, cfg: Configured, info: ClientInfo | null, hooks: LoginHooks, cookies: Cookies): Promise<[string, Uint8Array][]> {
   return new Promise((resolve, reject) => {
     let done = false;
     const fail = (why: string) => { if (done) return; done = true; c.close(why); reject(new Error(why)); };
     c.onClose = (why) => { if (!done) { done = true; reject(new Error(why)); } };
-    c.send('custom_payload', (w) => { w.str('minecraft:brand'); w.str('vanilla'); });
-    c.send('client_information', (w) => writeClientInfo(w, info));
+    if (info) {
+      c.send('custom_payload', (w) => { w.str('minecraft:brand'); w.str('vanilla'); });
+      c.send('client_information', (w) => writeClientInfo(w, info));
+    }
     c.onPacket = (pkt, r) => {
       try {
         switch (pkt) {
@@ -241,6 +244,21 @@ export function textOf(v: unknown): string {
 
 /** ClientInformation: what the client tells the server of its settings */
 export interface ClientInfo { language: string; viewDistance: number; chatVisibility: number; chatColors: boolean; modelParts: number; mainHand: number; textFiltering: boolean; allowsListing: boolean; particles: number }
+/** PlayerModelPart by its bit */
+const MODEL_PART_BITS = ['cape', 'jacket', 'left_sleeve', 'right_sleeve', 'left_pants_leg', 'right_pants_leg', 'hat'];
+/**
+ * Options.buildPlayerInformation: the language, view distance, chat visibility (ChatVisiblity: full 0, system 1, hidden 2) and
+ * colours, the parts of the skin shown (a bit each), the main hand (HumanoidArm: left 0, right 1), no text filtering, listed
+ * among the server's players (allowServerListing) and the particles (ParticleStatus: all 0, decreased 1, minimal 2)
+ */
+export function clientInfoOf(o: { language: string; renderDistance: number; chatVisibility: string; chatColors: boolean; modelParts: Record<string, boolean>; mainHand: string; allowServerListing?: boolean; particles?: string }): ClientInfo {
+  let parts = 0;
+  MODEL_PART_BITS.forEach((p, i) => { if (o.modelParts[p] !== false) parts |= 1 << i; });
+  return {
+    language: o.language, viewDistance: o.renderDistance, chatVisibility: Math.max(0, ['full', 'system', 'hidden'].indexOf(o.chatVisibility)), chatColors: o.chatColors,
+    modelParts: parts, mainHand: o.mainHand === 'left' ? 0 : 1, textFiltering: false, allowsListing: o.allowServerListing ?? true, particles: Math.max(0, ['all', 'decreased', 'minimal'].indexOf(o.particles ?? 'all')),
+  };
+}
 export function writeClientInfo(w: Writer, i: ClientInfo) {
   w.str(i.language); w.u8(i.viewDistance); w.varInt(i.chatVisibility); w.bool(i.chatColors); w.u8(i.modelParts); w.varInt(i.mainHand); w.bool(i.textFiltering); w.bool(i.allowsListing); w.varInt(i.particles);
 }

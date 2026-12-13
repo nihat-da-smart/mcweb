@@ -38,6 +38,27 @@ export class Mannequin extends Mob {
   get height(): number { return (this.poseName === 'crouching' ? 1.5 : this.poseName === 'swimming' || this.poseName === 'fall_flying' ? 0.6 : this.poseName === 'sleeping' ? 0.2 : this.def.height) * this.scale; }
   get width(): number { return (this.poseName === 'sleeping' ? 0.2 : this.def.width) * this.scale; }
   get eyeHeight(): number { return (this.poseName === 'crouching' ? 1.27 : this.poseName === 'swimming' || this.poseName === 'fall_flying' ? 0.4 : this.poseName === 'sleeping' ? 0.2 : this.def.eye) * this.scale; }
+  /** a texture of its profile's skin patch (PlayerSkin.Patch: its cape or elytra) as one of the entity textures, or null */
+  private patch(key: string): string | null {
+    const p = this.profile, c = p.t === 'compound' ? p.v.get(key) : undefined;
+    return c?.t === 'string' && c.v ? (c.v.startsWith('$') ? c.v : c.v.replace(/^minecraft:/, '').replace(/^entity\//, '')) : null;
+  }
+  /** the cape it wears, or null */
+  cape(): string | null { return this.patch('cape'); }
+  /** the texture its elytra is drawn in in place of the elytra's own, or null */
+  elytra(): string | null { return this.patch('elytra'); }
+  // ClientAvatarState.moveCloak: the cloak follows the body a quarter of the way each tick, and jumps there when it is more
+  // than ten blocks off (it starts at the world's origin)
+  xCloak = 0; yCloak = 0; zCloak = 0; xCloakO = 0; yCloakO = 0; zCloakO = 0;
+  cloakTick() {
+    this.xCloakO = this.xCloak; this.yCloakO = this.yCloak; this.zCloakO = this.zCloak;
+    const dx = this.x - this.xCloak, dy = this.y - this.yCloak, dz = this.z - this.zCloak;
+    if (dx > 10 || dx < -10) this.xCloak = this.xCloakO = this.x; else this.xCloak += dx * 0.25;
+    if (dy > 10 || dy < -10) this.yCloak = this.yCloakO = this.y; else this.yCloak += dy * 0.25;
+    if (dz > 10 || dz < -10) this.zCloak = this.zCloakO = this.z; else this.zCloak += dz * 0.25;
+  }
+  // (ClientMannequin.tick: after it moved)
+  tick() { super.tick(); this.cloakTick(); }
   /** the skin it is drawn in (PlayerSkinPatch's texture, else DefaultPlayerSkin for its profile) and whether its arms are thin */
   skin(): [string, boolean] {
     const p = this.profile, c = p.t === 'compound' ? p : null, tex = c?.v.get('texture'), model = c?.v.get('model');

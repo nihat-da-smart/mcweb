@@ -119,7 +119,7 @@ export class SocialInteractionsScreen extends Screen {
     const k = norm(id);
     if (this.faces.has(k)) return this.faces.get(k) ?? null;
     const own = this.game.remote?.skins.get(id);
-    if (own) {
+    if (own?.rgba) {
       const c = document.createElement('canvas'); c.width = 64; c.height = 64;
       c.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(own.rgba), 64, 64), 0, 0);
       this.faces.set(k, c); return c;
